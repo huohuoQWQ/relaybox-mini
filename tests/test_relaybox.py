@@ -1,4 +1,6 @@
+import getpass
 import json
+import warnings
 import os
 import tempfile
 import threading
@@ -59,6 +61,38 @@ class RelayBoxTests(unittest.TestCase):
              patch("getpass.getpass", side_effect=["too-short", "too-short"]):
             self.assertEqual(relaybox.main(), 1)
         self.assertFalse(password_path.exists())
+
+    def test_password_init_does_not_overwrite_existing_login(self):
+        before = self.settings.auth.read_bytes()
+        with (patch("sys.argv", ["relaybox.py", "--init-password"]),
+              patch.dict(os.environ, {"RELAYBOX_AUTH_FILE": str(self.settings.auth)}),
+              patch("getpass.getpass") as prompt):
+            self.assertEqual(relaybox.main(), 1)
+            prompt.assert_not_called()
+        self.assertEqual(self.settings.auth.read_bytes(), before)
+
+    def test_cancel_password_change_preserves_original(self):
+        before = self.settings.auth.read_bytes()
+        for failure in (EOFError, KeyboardInterrupt):
+            with (self.subTest(failure=failure),
+                  patch("sys.argv", ["relaybox.py", "--set-password"]),
+                  patch.dict(os.environ, {"RELAYBOX_AUTH_FILE": str(self.settings.auth)}),
+                  patch("getpass.getpass", side_effect=["a-new-test-password", failure])):
+                self.assertEqual(relaybox.main(), 1)
+                self.assertEqual(self.settings.auth.read_bytes(), before)
+
+    def test_no_echo_unavailable_aborts_before_password_input(self):
+        path = Path(self.temp.name) / "unset.json"
+
+        def fallback(prompt):
+            warnings.warn("echo would be enabled", getpass.GetPassWarning)
+            self.fail("must not read echoed input")
+
+        with (patch("sys.argv", ["relaybox.py", "--init-password"]),
+              patch.dict(os.environ, {"RELAYBOX_AUTH_FILE": str(path)}),
+              patch("getpass.getpass", side_effect=fallback)):
+            self.assertEqual(relaybox.main(), 1)
+        self.assertFalse(path.exists())
 
     def test_host_validation_supports_ipv4_ipv6_and_domains(self):
         self.assertEqual(relaybox.validate_host("198.51.100.20"), "198.51.100.20")

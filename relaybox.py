@@ -784,18 +784,27 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description="RelayBox Mini port-forward panel")
-    parser.add_argument("--init-password", action="store_true", help="create an initial random panel password")
-    parser.add_argument("--set-password", action="store_true", help="interactively change the panel password")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--init-password", action="store_true", help="interactively set the first panel password")
+    group.add_argument("--set-password", action="store_true", help="interactively change the panel password")
     args = parser.parse_args()
     auth_path = Path(os.environ.get("RELAYBOX_AUTH_FILE", "/etc/relaybox/password.json"))
-    if args.init_password:
-        if auth_path.exists():
-            print("Password file already exists. Use --set-password to change it.", file=sys.stderr)
-            return 1
+    if args.init_password or args.set_password:
         import getpass
+        import warnings
+
+        if args.init_password and auth_path.exists():
+            print("面板密码已存在。如需修改，请使用 --set-password。", file=sys.stderr)
+            return 1
         try:
-            first = getpass.getpass("设置 RelayBox 面板密码（至少 12 个字符）: ")
-            second = getpass.getpass("再次输入面板密码: ")
+            with warnings.catch_warnings():
+                # Never allow getpass to fall back to reading echoed input.
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                first = getpass.getpass("设置 RelayBox 面板密码（至少 12 个字符） ")
+                second = getpass.getpass("再次输入面板密码 ")
+        except getpass.GetPassWarning:
+            print("无法隐藏输入，请在交互式终端设置密码。", file=sys.stderr)
+            return 1
         except (EOFError, KeyboardInterrupt):
             print("密码设置已取消。", file=sys.stderr)
             return 1
@@ -803,17 +812,7 @@ def main():
             print("两次密码必须一致，且至少包含 12 个字符。", file=sys.stderr)
             return 1
         write_password(auth_path, first)
-        print("首次面板密码已安全保存。")
-        return 0
-    if args.set_password:
-        import getpass
-        first = getpass.getpass("输入新的 RelayBox 面板密码（至少 12 个字符）: ")
-        second = getpass.getpass("再次输入新密码: ")
-        if len(first) < 12 or first != second:
-            print("两次密码必须一致，且至少包含 12 个字符。", file=sys.stderr)
-            return 1
-        write_password(auth_path, first)
-        print("面板密码已更新。")
+        print("首次面板密码已安全保存。" if args.init_password else "面板密码已更新。")
         return 0
     settings = Settings(
         db=Path(os.environ.get("RELAYBOX_DB", "/var/lib/relaybox/rules.db")),

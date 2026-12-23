@@ -31,9 +31,11 @@ XBoard 继续处理节点、用户、订阅和流量计费
 
 ## 安装
 
+[查看中文使用说明书](使用说明书.md) · [查看检查报告](代码检查报告.md)
+
 支持使用 systemd 的 Linux，架构为 x86_64/amd64 或 aarch64/arm64。安装器要求 `/usr/bin/python3` 为 Python 3.11 或更高版本，并检查所需标准库，以及 curl、tar 和 sha256sum。无须 Docker。
 
-在 VPS 的 root 终端运行下面一条命令即可从 GitHub 拉取源码并安装，不需要上传或解压 ZIP：
+在 VPS 的交互式 root 终端运行下方命令即可从 GitHub 安装，无需上传或解压 ZIP。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/huohuoQWQ/relaybox-mini/main/install.sh | bash
@@ -43,13 +45,13 @@ curl -fsSL https://raw.githubusercontent.com/huohuoQWQ/relaybox-mini/main/instal
 
 ## 直接打开管理面板
 
-安装完成后，在云厂商安全组和 VPS 防火墙中仅放行面板 TCP 8765，并尽量限制来源为自己的固定公网 IP。然后从浏览器访问：
+安装前在云安全组和主机防火墙中把面板 TCP 8765 的来源限制为管理员公网 IP。安装后将下方地址中的主机替换为 VPS 公网 IPv4，在浏览器打开。
 
 ```text
 http://你的VPS公网IP:8765
 ```
 
-面板以 root 身份运行，可修改转发配置并控制 systemd。当前内置 HTTP 服务没有 TLS 加密。直接通过公网 HTTP 登录会让密码和会话数据经过明文网络，请只在可信网络使用，并在防火墙中限制来源 IP。需要在公共网络长期管理时，应先为面板配置 HTTPS 反向代理和访问控制。
+**公网登录前请配置 HTTPS。** 面板以 root 身份运行。内置 HTTP 会明文传输密码和会话，限制来源 IP 也无法加密流量。HTTP 地址仅适合在可信网络内直接访问。使用 HTTPS 反向代理时，请限制对原始 8765 端口的访问。
 
 修改面板密码：
 
@@ -101,7 +103,7 @@ Hysteria2 端口跳跃需要一段端口范围，本面板当前只管理单端�
 
 ## 升级
 
-保留数据库、面板密码和配置文件。使用新版文件上传并重新运行 `bash install.sh`。安装器会识别已知的 RelayBox Mini 服务布局，升级后重启面板并显示 Realm 当前状态。它不会自动重启 Realm。若已替换 Realm 二进制，请在维护窗口核对规则，再点击面板的“强制重新应用”以切换到新程序，并验证监听和业务收发。升级 Realm 版本时需要同时更新安装脚本中的固定版本号和可信校验值，并先在测试机验证。
+备份后在 VPS 上重新运行[安装命令](#安装)，即可从 GitHub 更新，原有数据库、面板密码和 Realm 配置会保留。安装器会识别已知的 RelayBox Mini 服务布局，升级后重启面板并显示 Realm 当前状态。它不会自动重启 Realm。若已替换 Realm 二进制，请在维护窗口核对规则，再点击面板的“强制重新应用”以切换到新程序，并验证监听和业务收发。升级 Realm 版本时需要同时更新安装脚本中的固定版本号和可信校验值，并先在测试机验证。
 
 ## 验证
 
@@ -112,7 +114,7 @@ python -m unittest discover -s tests -v
 python -B 检查附录/复核用例.py -v
 ```
 
-修复版本地测试结果为项目测试 23 项、补充复核 11 项全部通过。测试覆盖 TCP/UDP 规则、TOML 配置、输入校验、登录与 CSRF、并发应用、服务状态检查、监听检查和回滚。真实 VPS 上的安装、Realm 启动及网络质量仍需单独验证。
+项目测试 29 项、补充复核 11 项全部通过。测试覆盖 TCP/UDP 规则、TOML 配置、输入校验、登录与 CSRF、并发应用、服务状态检查、监听检查和回滚。真实 VPS 上的安装、Realm 启动及网络质量仍需单独验证。
 
 ## 许可与依赖
 

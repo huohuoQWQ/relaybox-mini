@@ -37,12 +37,19 @@ if not hasattr(os, "fchmod") or not hasattr(hashlib, "pbkdf2_hmac"):
     raise SystemExit("系统 Python 缺少面板需要的标准库功能。")
 PY
 
-for tool in curl sha256sum tar find install mktemp; do
+for tool in curl sha256sum tar find install mktemp grep; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "缺少 $tool，请先通过系统包管理器安装。" >&2
     exit 1
   fi
 done
+
+# A piped Bash script owns stdin. Read secrets only from the controlling terminal.
+AUTH_FILE="$ETC_DIR/password.json"
+if [[ ! -e "$AUTH_FILE" ]] && ! ( : </dev/tty ) 2>/dev/null; then
+  echo "首次安装需要交互式终端来设置面板密码。请登录 VPS 后重新运行命令。" >&2
+  exit 1
+fi
 
 # A pipe install has no adjacent project files. Download the source archive
 # from the same public repository so the user does not need to upload a ZIP.
@@ -111,20 +118,20 @@ if [[ -z "$realm_bin" ]]; then
   exit 1
 fi
 
-install -d -m 0755 "$APP_DIR"
 install -d -m 0700 "$ETC_DIR"
+if [[ ! -e "$AUTH_FILE" ]]; then
+  echo "请为面板设置至少 12 个字符的密码。输入内容不会显示，也不会写入明文密码文件。"
+  RELAYBOX_AUTH_FILE="$AUTH_FILE" "$PYTHON" -B "$SOURCE_DIR/relaybox.py" --init-password </dev/tty
+else
+  echo "保留现有面板密码。"
+fi
+
+install -d -m 0755 "$APP_DIR"
 install -d -m 0750 "$DATA_DIR"
 install -m 0755 "$realm_bin" "$REALM_BIN"
 install -m 0644 "$SOURCE_DIR/relaybox.py" "${APP_DIR}/relaybox.py"
 install -m 0644 "$SOURCE_DIR/relaybox-realm.service" "$REALM_UNIT"
 install -m 0644 "$SOURCE_DIR/relaybox-panel.service" "$PANEL_UNIT"
-
-if [[ ! -e "${ETC_DIR}/password.json" ]]; then
-  echo "请为面板设置至少 12 个字符的密码。输入内容不会显示，也不会写入明文密码文件。"
-  "$PYTHON" "$APP_DIR/relaybox.py" --init-password
-else
-  echo "保留现有面板密码。"
-fi
 
 systemctl daemon-reload
 systemctl enable relaybox-panel.service
@@ -145,10 +152,10 @@ if [[ "$healthy" != 1 ]]; then
 fi
 
 echo
-echo "$mode完成。面板已通过服务器本机 127.0.0.1:8765 健康检查。"
-echo "面板监听所有网卡。浏览器访问：http://你的VPS公网IP:8765"
+echo "${mode}完成。面板已通过服务器本机 127.0.0.1:8765 健康检查。"
+echo "默认浏览器地址 http://你的VPS公网IP:8765 ，请核对实际监听设置。"
 echo "请在云安全组和服务器防火墙中放行 TCP 8765，并设置来源 IP 限制。"
-echo "HTTP 不加密，请只在可信网络访问，避免在公共网络传输密码。"
+echo "HTTP 会明文传输密码和会话，仅限可信网络使用。公网登录前请配置 HTTPS。"
 state=$(systemctl is-active relaybox-realm.service 2>/dev/null || true)
 boot=$(systemctl is-enabled relaybox-realm.service 2>/dev/null || true)
 echo "Realm 当前状态 ${state:-未知}，开机自启 ${boot:-未知}。"

@@ -7,3 +7,14 @@ venv/
 *.zip.sha256
 *.tar.gz
 *.log
+
+# Local credentials, state and backups
+.env
+.env.*
+password.json
+relaybox-mini-password.txt
+*.db
+*.db-*
+realm.toml
+*.pem
+*.key

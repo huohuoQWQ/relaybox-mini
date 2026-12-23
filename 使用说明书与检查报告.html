@@ -1,6 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>RelayBox Mini 使用说明书与检查报告</title><style>
-:root{color-scheme:light;--ink:#17212b;--line:#cbd5df;--paper:#fff;--background:#edf2f7}*{box-sizing:border-box}body{margin:0;background:var(--background);color:var(--ink);font:16px/1.8 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}header{padding:24px max(20px,calc((100vw - 1040px)/2));background:#102a43;color:#fff}header h1{margin:0;font-size:24px}header p{margin:5px 0 0;color:#e5edf4}main{width:min(1040px,100% - 32px);margin:26px auto 60px}article{background:var(--paper);padding:34px 42px;margin:0 0 24px;border:1px solid var(--line);border-radius:12px;box-shadow:0 5px 22px #102a4310}h1,h2,h3{line-height:1.45;color:#102a43}article>h1{font-size:30px;margin:0 0 8px}h2{font-size:22px;margin:36px 0 14px;padding-bottom:7px;border-bottom:2px solid #d9e2ec}h3{font-size:18px;margin:26px 0 8px}p,li{color:var(--ink)}a{color:#075985;text-decoration-thickness:1px;text-underline-offset:3px}strong{color:#111827}code{padding:2px 5px;border-radius:4px;background:#e8eef4;color:#102a43;font:.91em/1.6 ui-monospace,Consolas,monospace}pre{padding:16px;overflow:auto;border-radius:8px;background:#102a43;color:#f8fafc;line-height:1.6}pre code{padding:0;background:none;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}th,td{padding:10px 12px;border:1px solid var(--line);text-align:left;vertical-align:top}th{background:#e6edf3;color:#102a43}tr:nth-child(even){background:#f7f9fb}blockquote{margin:16px 0;padding:10px 18px;border-left:4px solid #0e7490;background:#eff8fb}@media(max-width:640px){article{padding:22px 18px}article>h1{font-size:25px}h2{font-size:20px}table{display:block;overflow-x:auto}header{padding:18px}}
-</style></head><body><header><h1>RelayBox Mini</h1><p>使用说明书与代码检查报告</p></header><main><article aria-label="使用说明书"><h1>RelayBox Mini 使用说明书</h1>
+:root{color-scheme:light;--ink:#17212b;--line:#cbd5df;--paper:#fff;--background:#edf2f7}*{box-sizing:border-box}body{margin:0;background:var(--background);color:var(--ink);font:16px/1.8 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}header{padding:24px max(20px,calc((100vw - 1040px)/2));background:#102a43;color:#fff}header h1{color:#fff;margin:0;font-size:24px}header p{margin:5px 0 0;color:#e5edf4}main{width:min(1040px,100% - 32px);margin:26px auto 60px}article{background:var(--paper);padding:34px 42px;margin:0 0 24px;border:1px solid var(--line);border-radius:12px;box-shadow:0 5px 22px #102a4310}h1,h2,h3{line-height:1.45;color:#102a43}article>h1{font-size:30px;margin:0 0 8px}h2{font-size:22px;margin:36px 0 14px;padding-bottom:7px;border-bottom:2px solid #d9e2ec}h3{font-size:18px;margin:26px 0 8px}p,li{color:var(--ink)}a{color:#075985;text-decoration-thickness:1px;text-underline-offset:3px}strong{color:#111827}code{padding:2px 5px;border-radius:4px;background:#e8eef4;color:#102a43;font:.91em/1.6 ui-monospace,Consolas,monospace}pre{padding:16px;overflow:auto;border-radius:8px;background:#102a43;color:#f8fafc;line-height:1.6}pre code{padding:0;background:none;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}th,td{padding:10px 12px;border:1px solid var(--line);text-align:left;vertical-align:top}th{background:#e6edf3;color:#102a43}tr:nth-child(even){background:#f7f9fb}blockquote{margin:16px 0;padding:10px 18px;border-left:4px solid #0e7490;background:#eff8fb}@media(max-width:640px){article{padding:22px 18px}article>h1{font-size:25px}h2{font-size:20px}table{display:block;overflow-x:auto}header{padding:18px}}
+@media print{header,article,pre,pre code{background:#fff;box-shadow:none}header h1,header p,pre,pre code{color:#111}article{border:0;padding:0}tr,pre{break-inside:avoid}}
+</style></head><body><header><h1>RelayBox Mini</h1><p>使用说明书与代码检查报告</p></header><main><article id="manual" aria-label="使用说明书"><h1>RelayBox Mini 使用说明书</h1>
 <p>适用版本为 GitHub <code>main</code> 分支，安装脚本指定 Realm v2.9.6。核对日期为 2026 年 12 月 23 日。</p>
 <p><strong>先用一条测试规则跑通，再切换正式节点。</strong> 点击「保存规则」只会改数据库。点击「应用到 Realm」会读取同一份规则快照并应用所有启用项，期间可能中断已有连接。请安排在低峰期操作。应用失败时程序会尝试恢复原配置、进程状态和自启状态，仍须按故障表复核。</p>
 <h2>1. 先分清三种端口</h2>
@@ -36,25 +37,26 @@
 <p>使用有 systemd 的 Linux 中转机。以下服务器命令在 root 终端运行。脚本支持 x86_64、amd64、aarch64 和 arm64，安装时需要访问 GitHub。先在服务器核对环境。</p>
 <pre><code class="language-bash">uname -m
 ps -p 1 -o comm=
-command -v systemctl curl tar sha256sum find install mktemp
+command -v systemctl curl tar sha256sum find install mktemp grep
 /usr/bin/python3 --version
 /usr/bin/python3 -c 'import sqlite3, tomllib; print(&quot;OK&quot;)'
 </code></pre>
 <p>确认 PID 1 为 <code>systemd</code>，所列工具都能找到，<code>/usr/bin/python3</code> 为 <strong>3.11 或更高</strong>，最后一行输出 <code>OK</code>。安装器、密码初始化、健康检查和面板服务使用同一路径。若版本不足，应先准备满足要求的系统 Python 环境。</p>
+<p>面板会监听所有 IPv4 网卡。请在安装前将云安全组和主机防火墙中 TCP 8765 的允许来源限制到管理员公网 IP。</p>
 <p>脚本会写入 <code>/usr/local/bin/realm</code> 和两个同名 systemd 服务文件。只有现有程序和服务单元符合已知 RelayBox Mini 布局时才会作为升级处理。如果机器已有其他 Realm 或同名服务且无法确认归属，脚本会中止而不覆盖文件。已有 RelayBox 安装请先看第 7 节。</p>
 <h2>3. 安装与登录</h2>
 <h3>在中转机安装</h3>
-<p>安装器会从 GitHub 下载源码，不需要向 VPS 上传或解压 ZIP。在 VPS 的 root 终端执行一条命令：</p>
+<p>在 VPS 的交互式 root 终端运行下方命令，安装器会从 GitHub 下载源码，无需上传或解压 ZIP。</p>
 <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/huohuoQWQ/relaybox-mini/main/install.sh | bash
 </code></pre>
-<p>若以普通账户登录，可把命令末尾改为 <code>| sudo bash</code>。安装脚本会从 GitHub 拉取源码和 Realm 官方程序，Realm 下载包会进行 SHA-256 校验。首次安装时按终端提示设置至少 12 个字符的密码，输入过程不显示字符，也不写入明文文件。升级时保留已有密码、规则与 Realm 配置。</p>
+<p>若以普通账户登录，可把命令末尾改为 <code>| sudo bash</code>。安装脚本会从 GitHub 拉取源码和 Realm 官方程序，Realm 下载包会进行 SHA-256 校验。首次安装时按终端提示输入两次相同的密码，至少 12 个字符。输入不会显示，也不会写入明文文件。若看到“需要交互式终端”，请在 VPS 的交互式会话中重新执行命令。输错或取消设置后可直接重试，程序和服务文件此时尚未替换。升级时保留已有密码、规则与 Realm 配置。</p>
 <p>安装结束后，先核对面板进程和本机健康检查。预期依次看到 <code>active</code> 和 <code>{&quot;ok&quot;: true}</code>。首次安装尚无规则时，Realm 未运行属于正常现象。</p>
 <pre><code class="language-bash">systemctl is-active relaybox-panel
 curl -fsS http://127.0.0.1:8765/health
 </code></pre>
 <h3>浏览器直接访问</h3>
 <p>面板默认绑定所有网卡。请在云厂商安全组与 VPS 防火墙中放行 <strong>TCP 8765</strong>，最好只允许自己的固定公网 IP，再打开 <code>http://中转机公网IP:8765/</code>。安装程序只做服务健康检查，不会替你改云安全组或主机防火墙。</p>
-<p><strong>安全提醒</strong>：当前内置面板使用 HTTP，没有 TLS。密码和登录会话会以明文经过网络。请使用强密码、限制来源 IP，并避免在公共 Wi-Fi 等不可信网络登录。需要在公共网络长期管理时，应先配置 HTTPS 反向代理与访问控制。面板以 root 身份运行，公开到互联网会显著增加服务器风险。</p>
+<p><strong>公网登录前请配置 HTTPS。</strong> 面板以 root 身份运行。内置 HTTP 会明文传输密码和会话，限制来源 IP 也无法加密流量。HTTP 地址仅适合在可信网络内直接访问。使用 HTTPS 反向代理时，请限制对原始 8765 端口的访问。</p>
 <h3>首次登录与改密</h3>
 <p>首次安装时由管理员自行设置密码。忘记密码可通过 SSH 登录服务器后执行改密命令。升级安装不会重置密码。</p>
 <pre><code class="language-bash">/usr/bin/python3 /opt/relaybox-mini/relaybox.py --set-password
@@ -205,8 +207,8 @@ systemctl is-active relaybox-panel
 <p><strong>升级时</strong>在 VPS 重新运行一键安装命令即可。脚本会从 GitHub 获取当前 <code>main</code> 分支源码，识别到已知 RelayBox Mini 安装布局后更新程序和服务文件并重启面板。密码、规则数据库和配置文件会保留。遇到无法识别的同名文件时会中止，不覆盖现有文件。确认数据库规则无误后，在维护窗口点击「强制重新应用」并复核第 5 节。安装过程本身不会主动重启已有 Realm 进程。</p>
 <p><strong>仅需撤销刚才的规则修改时</strong>，优先在面板改回已知可用的值，保存并重新应用。若面板不能正常使用，先保留现场，使用 <code>tar -tzf</code> 核对备份，在独立目录解压检查。</p>
 <p><strong>完整恢复时</strong>先停面板，将同一份备份的数据库与配置成套恢复，保留原属主和权限，避免混入旧数据库日志文件。启动面板后核对规则和登录密码，再按变更前记录恢复 Realm 运行与自启状态，复测客户端。恢复旧的 <code>password.json</code> 会同时恢复备份时的登录凭据。</p>
-<p>修复版本地测试为项目测试 23 项、补充复核 11 项全部通过。真实 VPS 的安装、TCP/UDP 收发、升级和 XBoard 联调仍需要按实际环境验收。更多实现和测试范围见<a href="%E4%BB%A3%E7%A0%81%E6%A3%80%E6%9F%A5%E6%8A%A5%E5%91%8A.md">代码检查报告</a>。</p>
-</article><article aria-label="代码检查报告"><h1>RelayBox Mini 代码检查与修复报告</h1>
+<p>项目测试 29 项、补充复核 11 项全部通过。真实 VPS 的安装、TCP/UDP 收发、升级和 XBoard 联调仍需要按实际环境验收。更多实现和测试范围见<a href="#report">代码检查报告</a>。</p>
+</article><article id="report" aria-label="代码检查报告"><h1>RelayBox Mini 代码检查与修复报告</h1>
 <p>检查和修复日期为 2026 年 12 月 23 日。检查对象包括面板程序、安装脚本、systemd 单元、测试和使用说明。</p>
 <h2>检查结论</h2>
 <p>本次保留了此前已修复的规则校验、服务应用与回滚缺陷，并完成 GitHub 一键拉取安装流程。首次安装会通过交互终端设置面板密码，升级保留现有规则和密码。面板默认监听 VPS 所有网卡，方便直接从浏览器访问。</p>
@@ -265,7 +267,7 @@ systemctl is-active relaybox-panel
 <li>要求 <code>/usr/bin/python3</code> 版本为 3.11 或更高，并需要 curl、tar、sha256sum 等工具。</li>
 <li>一键命令从 <code>https://raw.githubusercontent.com/huohuoQWQ/relaybox-mini/main/install.sh</code> 获取安装脚本。安装脚本再从 GitHub 下载项目源码，不需要向 VPS 上传 ZIP。</li>
 <li>Realm 使用固定的 v2.9.6 资产并核验 SHA-256。</li>
-<li>新安装交互设置至少 12 个字符的密码，不产生明文密码文件。升级会保留原密码、规则和配置。</li>
+<li>首次安装先在交互式终端中设置至少 12 个字符的密码，再安装程序和服务文件。无法关闭输入回显或取消输入时，脚本会中止。升级保留原密码、规则和配置。</li>
 <li>安装器不会自动修改云厂商安全组或主机防火墙。直接浏览器访问需放行 TCP 8765。</li>
 <li>升级重启面板服务，但不会主动重启 Realm。确认规则后可在维护窗口强制重新应用。</li>
 <li>遇到无法确认归属的 Realm 程序或同名 systemd 服务时，安装器会停止且不覆盖现有文件。</li>
@@ -282,7 +284,7 @@ systemctl is-active relaybox-panel
 <tbody>
 <tr>
 <td>项目单元测试</td>
-<td><code>python -B -m unittest discover -s tests -v</code>，26 项通过</td>
+<td><code>python -B -m unittest discover -s tests -v</code>，29 项通过</td>
 </tr>
 <tr>
 <td>补充复核用例</td>
@@ -305,6 +307,14 @@ systemctl is-active relaybox-panel
 <td>面板页面和预览页脚本语法检查通过</td>
 </tr>
 <tr>
+<td>匿名下载</td>
+<td>已从 GitHub 下载并核验 Realm v2.9.6 的 x86_64 和 aarch64 两个安装包，SHA-256 均与脚本一致</td>
+</tr>
+<tr>
+<td>安装流程模拟</td>
+<td>在临时目录中模拟安装、密码输入、服务和健康检查。首次安装、取消输入、无交互终端和升级保留配置四种情况均通过。未检查 Linux 文件权限</td>
+</tr>
+<tr>
 <td>实机部署</td>
 <td>未运行真实 Linux 安装、systemd、Realm 和 TCP/UDP 收发测试</td>
 </tr>
@@ -313,11 +323,11 @@ systemctl is-active relaybox-panel
 <h2>上线前建议验收</h2>
 <ol>
 <li>在目标 VPS 执行一键安装，确认首次密码交互可用。</li>
-<li>通过来源 IP 受限的安全组与防火墙规则访问 <code>http://VPS公网IP:8765</code>。</li>
+<li>仅允许管理员地址访问管理端口。先在可信网络验证登录页，公网登录前配置 HTTPS。</li>
 <li>添加一条测试 TCP 规则并验证入口监听和真实数据收发。</li>
 <li>单独测试 UDP 规则、服务重启和空规则集行为。</li>
 <li>在保留规则和密码的测试部署上升级，确认面板数据完整，并按维护计划重新应用 Realm。</li>
 <li>用一个 XBoard 测试节点核对订阅地址、协议参数和计费记录。</li>
 </ol>
-<p>详细操作步骤见<a href="%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E%E4%B9%A6.md">使用说明书</a>。</p>
+<p>详细操作步骤见<a href="#manual">使用说明书</a>。</p>
 </article></main></body></html>
