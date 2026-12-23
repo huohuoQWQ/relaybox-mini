@@ -52,6 +52,14 @@ class RelayBoxTests(unittest.TestCase):
             self.assertEqual(relaybox.main(), 1)
         self.assertFalse(password_path.exists())
 
+    def test_initial_password_shorter_than_twelve_characters_is_rejected(self):
+        password_path = Path(self.temp.name) / "short-auth.json"
+        with patch("sys.argv", ["relaybox.py", "--init-password"]), \
+             patch.dict(os.environ, {"RELAYBOX_AUTH_FILE": str(password_path)}), \
+             patch("getpass.getpass", side_effect=["too-short", "too-short"]):
+            self.assertEqual(relaybox.main(), 1)
+        self.assertFalse(password_path.exists())
+
     def test_host_validation_supports_ipv4_ipv6_and_domains(self):
         self.assertEqual(relaybox.validate_host("198.51.100.20"), "198.51.100.20")
         self.assertEqual(relaybox.validate_host("[2001:db8::20]"), "2001:db8::20")
