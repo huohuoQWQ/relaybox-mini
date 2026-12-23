@@ -1,0 +1,23 @@
+[Unit]
+Description=RelayBox Mini forwarding panel
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/relaybox-mini
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=RELAYBOX_HOST=0.0.0.0
+Environment=RELAYBOX_PORT=8765
+ExecStart=/usr/bin/python3 /opt/relaybox-mini/relaybox.py
+Restart=on-failure
+RestartSec=3
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/etc/relaybox /var/lib/relaybox /etc/systemd/system
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>RelayBox Mini 使用说明书与检查报告</title>
+<style>
+:root{color-scheme:light;--ink:#17212b;--muted:#425466;--line:#cbd5df;--accent:#164e63;--paper:#fff;--background:#edf2f7}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--background);color:var(--ink);font:16px/1.8 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}header{padding:24px max(20px,calc((100vw - 1040px)/2));background:#102a43;color:#fff}header h1{margin:0;font-size:24px}header p{margin:5px 0 0;color:#e5edf4}main{width:min(1040px,100% - 32px);margin:26px auto 60px}article{background:var(--paper);padding:34px 42px;margin:0 0 24px;border:1px solid var(--line);border-radius:12px;box-shadow:0 5px 22px #102a4310}h1,h2,h3{line-height:1.45;color:#102a43}article>h1{font-size:30px;margin:0 0 8px}h2{font-size:22px;margin:36px 0 14px;padding-bottom:7px;border-bottom:2px solid #d9e2ec}h3{font-size:18px;margin:26px 0 8px}p,li{color:var(--ink)}a{color:#075985;text-decoration-thickness:1px;text-underline-offset:3px}strong{color:#111827}code{padding:2px 5px;border-radius:4px;background:#e8eef4;color:#102a43;font:.91em/1.6 ui-monospace,Consolas,monospace}pre{padding:16px;overflow:auto;border-radius:8px;background:#102a43;color:#f8fafc;line-height:1.6}pre code{padding:0;background:none;color:inherit;white-space:pre}table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}th,td{padding:10px 12px;border:1px solid var(--line);text-align:left;vertical-align:top}th{background:#e6edf3;color:#102a43}tr:nth-child(even){background:#f7f9fb}blockquote{margin:16px 0;padding:10px 18px;border-left:4px solid #0e7490;background:#eff8fb}hr{border:0;border-top:1px solid var(--line);margin:28px 0}@media(max-width:640px){article{padding:22px 18px}article>h1{font-size:25px}h2{font-size:20px}table{display:block;overflow-x:auto;white-space:normal}header{padding:18px}}
+</style></head><body><header><h1>RelayBox Mini</h1><p>使用说明书与代码检查报告</p></header><main><article aria-label="使用说明书"><h1>RelayBox Mini 使用说明书</h1>
+<p>适用版本为 GitHub <code>main</code> 分支，安装脚本指定 Realm v2.9.6。核对日期为 2026 年 12 月 23 日。</p>
+<p><strong>先用一条测试规则跑通，再切换正式节点。</strong> 点击「保存规则」只会改数据库。点击「应用到 Realm」会读取同一份规则快照并应用所有启用项，期间可能中断已有连接。请安排在低峰期操作。应用失败时程序会尝试恢复原配置、进程状态和自启状态，仍须按故障表复核。</p>
+<h2>1. 先分清三种端口</h2>
+<table>
+<thead>
+<tr>
+<th>谁使用</th>
+<th>示例地址与端口</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>管理员</td>
+<td><code>http://中转机公网IP:8765</code></td>
+<td>浏览器直接访问管理面板</td>
+</tr>
+<tr>
+<td>客户端</td>
+<td>中转机公网地址，TCP <code>20001</code></td>
+<td>XBoard 订阅中客户端实际连接的入口</td>
+</tr>
+<tr>
+<td>中转机</td>
+<td>落地机地址，TCP <code>443</code></td>
+<td>Realm 将流量送到落地服务实际监听的端口</td>
+</tr>
+</tbody>
+</table>
+<p>面板管理一台 Linux 主机的单端口 TCP 和 UDP 转发。Realm 负责转发，XBoard 继续管理节点、用户、订阅和计费。一个节点的用户通常共用一条转发规则。当前配置不附带 Proxy Protocol，落地端看到的网络来源通常是中转机。</p>
+<p><strong>只想看界面</strong>时可双击项目中的 <code>relaybox-preview.html</code>。它使用示例数据，刷新后重置，也不会连接服务器。</p>
+<h2>2. 安装前检查</h2>
+<p>使用有 systemd 的 Linux 中转机。以下服务器命令在 root 终端运行。脚本支持 x86_64、amd64、aarch64 和 arm64，安装时需要访问 GitHub。先在服务器核对环境。</p>
+<pre><code class="language-bash">uname -m
+ps -p 1 -o comm=
+command -v systemctl curl tar sha256sum find install mktemp
+/usr/bin/python3 --version
+/usr/bin/python3 -c 'import sqlite3, tomllib; print(&quot;OK&quot;)'
+</code></pre>
+<p>确认 PID 1 为 <code>systemd</code>，所列工具都能找到，<code>/usr/bin/python3</code> 为 <strong>3.11 或更高</strong>，最后一行输出 <code>OK</code>。安装器、密码初始化、健康检查和面板服务使用同一路径。若版本不足，应先准备满足要求的系统 Python 环境。</p>
+<p>脚本会写入 <code>/usr/local/bin/realm</code> 和两个同名 systemd 服务文件。只有现有程序和服务单元符合已知 RelayBox Mini 布局时才会作为升级处理。如果机器已有其他 Realm 或同名服务且无法确认归属，脚本会中止而不覆盖文件。已有 RelayBox 安装请先看第 7 节。</p>
+<h2>3. 安装与登录</h2>
+<h3>在中转机安装</h3>
+<p>安装器会从 GitHub 下载源码，不需要向 VPS 上传或解压 ZIP。在 VPS 的 root 终端执行一条命令：</p>
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/huohuoQWQ/relaybox-mini/main/install.sh | bash
+</code></pre>
+<p>若以普通账户登录，可把命令末尾改为 <code>| sudo bash</code>。安装脚本会从 GitHub 拉取源码和 Realm 官方程序，Realm 下载包会进行 SHA-256 校验。首次安装时按终端提示设置至少 12 个字符的密码，输入过程不显示字符，也不写入明文文件。升级时保留已有密码、规则与 Realm 配置。</p>
+<p>安装结束后，先核对面板进程和本机健康检查。预期依次看到 <code>active</code> 和 <code>{&quot;ok&quot;: true}</code>。首次安装尚无规则时，Realm 未运行属于正常现象。</p>
+<pre><code class="language-bash">systemctl is-active relaybox-panel
+curl -fsS http://127.0.0.1:8765/health
+</code></pre>
+<h3>浏览器直接访问</h3>
+<p>面板默认绑定所有网卡。请在云厂商安全组与 VPS 防火墙中放行 <strong>TCP 8765</strong>，最好只允许自己的固定公网 IP，再打开 <code>http://中转机公网IP:8765/</code>。安装程序只做服务健康检查，不会替你改云安全组或主机防火墙。</p>
+<p><strong>安全提醒</strong>：当前内置面板使用 HTTP，没有 TLS。密码和登录会话会以明文经过网络。请使用强密码、限制来源 IP，并避免在公共 Wi-Fi 等不可信网络登录。需要在公共网络长期管理时，应先配置 HTTPS 反向代理与访问控制。面板以 root 身份运行，公开到互联网会显著增加服务器风险。</p>
+<h3>首次登录与改密</h3>
+<p>首次安装时由管理员自行设置密码。忘记密码可通过 SSH 登录服务器后执行改密命令。升级安装不会重置密码。</p>
+<pre><code class="language-bash">/usr/bin/python3 /opt/relaybox-mini/relaybox.py --set-password
+</code></pre>
+<p>按提示输入两次相同的新密码，至少 12 个字符。改密后用新密码重新登录，原登录会话会失效。<code>/etc/relaybox/password.json</code> 只保存 PBKDF2 摘要及签名密钥。旧版安装可能还留有 <code>/root/relaybox-mini-password.txt</code>，确认已经能用当前密码登录后再删除该旧文件。</p>
+<h2>4. 添加、修改和停用转发</h2>
+<p>在「添加转发规则」中填写一列示例对应的内容。将示例域名换成中转机能够访问的真实落地地址，落地端口也要以实际服务为准。</p>
+<table>
+<thead>
+<tr>
+<th>面板字段</th>
+<th>TCP 示例</th>
+<th>UDP 示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>规则名称</td>
+<td>东京 TCP 测试</td>
+<td>东京 UDP 测试</td>
+</tr>
+<tr>
+<td>传输协议</td>
+<td>TCP，常见于 REALITY</td>
+<td>UDP，常见于 Hysteria2</td>
+</tr>
+<tr>
+<td>中转入口端口</td>
+<td><code>20001</code></td>
+<td><code>20002</code></td>
+</tr>
+<tr>
+<td>落地机地址</td>
+<td><code>tokyo.example</code></td>
+<td><code>tokyo.example</code></td>
+</tr>
+<tr>
+<td>落地服务端口</td>
+<td><code>443</code></td>
+<td><code>8443</code></td>
+</tr>
+<tr>
+<td>启用这条规则</td>
+<td>勾选</td>
+<td>勾选</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li>名称用 1 至 60 个可见字符，端口填 1 至 65535 的整数。落地地址只填 IP 或域名，不加协议、路径或端口。支持 IPv4、IPv6 和域名，入口固定监听 IPv4 的 <code>0.0.0.0</code>。</li>
+<li>选择未占用的入口。避开管理端口、SSH 端口和已有服务。同一协议的入口端口不能重复，已停用的规则仍占用数据库里的组合。TCP 与 UDP 可以各用一次同一数字端口。</li>
+<li>点击「保存规则」，核对列表中所有启用项，再点击「应用到 Realm」。有启用项时会重启转发服务。全部停用或删除后再应用，会停止服务并取消开机自启。</li>
+<li>修改时点「编辑」，完成后点「保存修改」。临时停用可取消勾选再保存。删除需要确认。每种变更都要再次应用，随后按第 5 节验收。</li>
+</ol>
+<p><strong>同样的条数也可能对应不同配置。</strong> 例如把落地端口从 443 改为 8443，面板仍可能显示一条规则。状态栏会区分待应用、已应用、未确认、运行状态不符和配置无法读取。列表显示数据库保存值，状态栏同时核对磁盘配置和服务状态。先核对实际目标，再切换用户流量。</p>
+<h2>5. 放行端口并验收</h2>
+<p>只放行实际需要的业务端口和协议，同时核对云安全组、主机防火墙和落地端允许的来源。若已使用 UFW，下面两行分别对应上表两个例子，只执行已配置的那一行。刚安装面板时无需为了这些示例切换防火墙工具。</p>
+<pre><code class="language-bash">ufw allow 20001/tcp
+ufw allow 20002/udp
+</code></pre>
+<p>在中转机检查服务、开机自启、实际配置和本机监听。<code>ss</code> 由 iproute2 提供。请按实际端口核对进程名、协议和端口。</p>
+<pre><code class="language-bash">systemctl is-active relaybox-realm
+systemctl is-enabled relaybox-realm
+cat /etc/relaybox/realm.toml
+ss -lntup
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>验收项</th>
+<th>有启用规则时的预期结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>进程与自启</td>
+<td>正常应用后分别为 <code>active</code>、<code>enabled</code></td>
+</tr>
+<tr>
+<td>配置</td>
+<td>每条启用规则都有对应的 <code>listen</code>、<code>remote</code> 和网络开关</td>
+</tr>
+<tr>
+<td>监听</td>
+<td>TCP 例子有 Realm 的 <code>20001</code> 监听，UDP 例子有 Realm 的 <code>20002</code> 套接字</td>
+</tr>
+<tr>
+<td>真实业务</td>
+<td>测试客户端成功连接并完成一次数据收发，落地节点和计费记录符合预期</td>
+</tr>
+</tbody>
+</table>
+<p>若使用 XBoard，先选一个测试节点，只调整<strong>订阅下发给客户端的地址与连接端口</strong>，分别填写中转机公网地址和对应的入口端口。落地服务继续监听原端口。核对 REALITY 的公钥、Short ID、ServerName 或 Hysteria2 的证书和 SNI，更新测试账号订阅后实际连接。UDP 要用对应客户端单独验证。当前面板只支持固定端口，不支持端口跳跃、端口范围或负载均衡。</p>
+<h2>6. 出错时按现象处理</h2>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>先做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>面板打不开</td>
+<td>在服务器重跑第 3 节的服务与健康检查。服务器响应正常时，检查云安全组、VPS 防火墙是否放行 TCP 8765，以及来源 IP 限制是否包含当前网络。</td>
+</tr>
+<tr>
+<td>规则已保存，目标没变</td>
+<td>核对是否已应用，对照 <code>realm.toml</code> 的 <code>remote</code> 字段。应用失败后，列表仍会保留刚保存的修改。</td>
+</tr>
+<tr>
+<td>应用报错或超时</td>
+<td>暂停重复点击。按第 5 节检查配置、运行状态、自启和监听，再读日志。即使提示已尝试恢复，也要复核。</td>
+</tr>
+<tr>
+<td>服务运行中，个别规则不通</td>
+<td>确认入口由 Realm 监听，协议匹配，防火墙已放行，落地服务监听正确。检查日志中的端口占用或域名解析错误。</td>
+</tr>
+<tr>
+<td>规则全部停用后显示未运行</td>
+<td>这是应用空规则集的预期结果。需要恢复时重新勾选、保存并应用。</td>
+</tr>
+<tr>
+<td>安装结束后 Realm 显示未运行</td>
+<td>规则为空时属于预期状态。安装器会显示实际运行状态和自启状态。已有规则时按第 5 节核对配置、服务和监听。</td>
+</tr>
+</tbody>
+</table>
+<p>在服务器查看最近 100 条日志。分享日志前先隐去实际节点地址等私有信息。</p>
+<pre><code class="language-bash">journalctl -u relaybox-panel -n 100 --no-pager
+journalctl -u relaybox-realm -n 100 --no-pager
+</code></pre>
+<h2>7. 备份、升级和恢复</h2>
+<p><strong>变更前</strong>先暂停面板编辑，记录已验证的落地地址、入口和第 5 节两项服务状态。以下备份命令只适用于已经运行的面板。它在子进程中短暂停止管理面板，退出时尝试启动面板，期间不主动停止 Realm。请先确保没人正在应用规则。</p>
+<pre><code class="language-bash">(
+  set -eu
+  umask 077
+  dest=&quot;/root/relaybox-$(date +%Y%m%d-%H%M%S).tar.gz&quot;
+  systemctl stop relaybox-panel
+  trap 'systemctl start relaybox-panel' EXIT
+  tar -czf &quot;$dest&quot; -C / etc/relaybox var/lib/relaybox
+  tar -tzf &quot;$dest&quot;
+  printf 'Backup saved to %s\n' &quot;$dest&quot;
+)
+systemctl is-active relaybox-panel
+</code></pre>
+<p>归档应含 <code>etc/relaybox/password.json</code>、<code>var/lib/relaybox/rules.db</code>，应用过规则时通常还有 <code>etc/relaybox/realm.toml</code>。备份含敏感数据，限制访问并妥善保管。它只涵盖配置和数据，另行记录安装时的 GitHub 源码版本及自定义服务设置。</p>
+<p><strong>升级时</strong>在 VPS 重新运行一键安装命令即可。脚本会从 GitHub 获取当前 <code>main</code> 分支源码，识别到已知 RelayBox Mini 安装布局后更新程序和服务文件并重启面板。密码、规则数据库和配置文件会保留。遇到无法识别的同名文件时会中止，不覆盖现有文件。确认数据库规则无误后，在维护窗口点击「强制重新应用」并复核第 5 节。安装过程本身不会主动重启已有 Realm 进程。</p>
+<p><strong>仅需撤销刚才的规则修改时</strong>，优先在面板改回已知可用的值，保存并重新应用。若面板不能正常使用，先保留现场，使用 <code>tar -tzf</code> 核对备份，在独立目录解压检查。</p>
+<p><strong>完整恢复时</strong>先停面板，将同一份备份的数据库与配置成套恢复，保留原属主和权限，避免混入旧数据库日志文件。启动面板后核对规则和登录密码，再按变更前记录恢复 Realm 运行与自启状态，复测客户端。恢复旧的 <code>password.json</code> 会同时恢复备份时的登录凭据。</p>
+<p>修复版本地测试为项目测试 23 项、补充复核 11 项全部通过。真实 VPS 的安装、TCP/UDP 收发、升级和 XBoard 联调仍需要按实际环境验收。更多实现和测试范围见<a href="%E4%BB%A3%E7%A0%81%E6%A3%80%E6%9F%A5%E6%8A%A5%E5%91%8A.md">代码检查报告</a>。</p>
+</article><article aria-label="代码检查报告"><h1>RelayBox Mini 代码检查与修复报告</h1>
+<p>检查和修复日期为 2026 年 12 月 23 日。检查对象包括面板程序、安装脚本、systemd 单元、测试和使用说明。</p>
+<h2>检查结论</h2>
+<p>本次保留了此前已修复的规则校验、服务应用与回滚缺陷，并完成 GitHub 一键拉取安装流程。首次安装会通过交互终端设置面板密码，升级保留现有规则和密码。面板默认监听 VPS 所有网卡，方便直接从浏览器访问。</p>
+<p>面板当前使用无 TLS 的 HTTP，并以 root 身份运行。直接暴露在公网会让密码和会话数据以明文传输，也会扩大服务器风险。使用者应通过云安全组和 VPS 防火墙限制来源地址。需要在公共网络管理时，应另行配置 HTTPS 反向代理与访问控制。</p>
+<p>真实 VPS 部署、Realm 转发流量、云安全组和主机防火墙配置尚未实测。本地测试通过不能代替这些验收。</p>
+<h2>已检查与修复</h2>
+<table>
+<thead>
+<tr>
+<th>问题或风险</th>
+<th>处理方式</th>
+<th>验证方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发应用可能互相覆盖，读取规则的前后状态可能不一致</td>
+<td>应用流程由实例锁保护，配置和服务决策使用同一规则快照，并在异常时尝试恢复</td>
+<td><code>test_late_rollback</code>、<code>test_same_snapshot</code></td>
+</tr>
+<tr>
+<td>状态查询失败可能被误认成服务停机</td>
+<td>对运行状态和开机自启状态分别检查，状态无法确认时停止写入并报告错误</td>
+<td><code>test_enabled_query_timeout</code>、<code>test_unknown_state</code>、<code>test_post_query_timeout_is_rolled_back</code></td>
+</tr>
+<tr>
+<td>Realm 启动后过早退出可能被报告为成功</td>
+<td>应用后核对服务状态、自启状态、进程稳定性和入口监听</td>
+<td><code>test_early_exit</code>、<code>test_pid_changed_or_missing_port_rejects_new_config</code>、<code>test_proc_listener_filter</code></td>
+</tr>
+<tr>
+<td>失败回滚可能遗漏旧配置或自启状态</td>
+<td>按原始字节恢复配置，分别恢复运行状态和自启状态并复核</td>
+<td><code>test_all_previous_service_combinations</code>、<code>test_first_start_failure_removes_new_file</code></td>
+</tr>
+<tr>
+<td>端口和目标输入存在隐式转换风险</td>
+<td>严格验证整数端口、主机类型、名称和空值，拒绝小数与布尔值</td>
+<td>项目测试及复核用例</td>
+</tr>
+<tr>
+<td>首次部署依赖上传 ZIP，并自动生成明文密码文件</td>
+<td>安装器从 GitHub 拉取源码，首次运行隐藏输入并重复确认密码，只保存摘要和签名密钥</td>
+<td>首次密码设置单元测试和安装脚本审阅</td>
+</tr>
+<tr>
+<td>默认面板只允许本机访问，与直接浏览器访问需求不符</td>
+<td>systemd 单元默认绑定 <code>0.0.0.0:8765</code>，说明书加入防火墙和 HTTP 风险提示</td>
+<td>服务单元检查，真实公网访问仍待 VPS 验收</td>
+</tr>
+</tbody>
+</table>
+<h2>安装与升级行为</h2>
+<ul>
+<li>支持具有 systemd 的 Linux，架构为 x86_64/amd64 或 aarch64/arm64。</li>
+<li>要求 <code>/usr/bin/python3</code> 版本为 3.11 或更高，并需要 curl、tar、sha256sum 等工具。</li>
+<li>一键命令从 <code>https://raw.githubusercontent.com/huohuoQWQ/relaybox-mini/main/install.sh</code> 获取安装脚本。安装脚本再从 GitHub 下载项目源码，不需要向 VPS 上传 ZIP。</li>
+<li>Realm 使用固定的 v2.9.6 资产并核验 SHA-256。</li>
+<li>新安装交互设置至少 12 个字符的密码，不产生明文密码文件。升级会保留原密码、规则和配置。</li>
+<li>安装器不会自动修改云厂商安全组或主机防火墙。直接浏览器访问需放行 TCP 8765。</li>
+<li>升级重启面板服务，但不会主动重启 Realm。确认规则后可在维护窗口强制重新应用。</li>
+<li>遇到无法确认归属的 Realm 程序或同名 systemd 服务时，安装器会停止且不覆盖现有文件。</li>
+</ul>
+<p>安装器追随 GitHub <code>main</code> 分支，因此每次重新安装或升级都会获取该分支当时的内容。部署前可先查看仓库变更记录。</p>
+<h2>验证记录</h2>
+<table>
+<thead>
+<tr>
+<th>检查</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>项目单元测试</td>
+<td><code>python -B -m unittest discover -s tests -v</code>，25 项通过</td>
+</tr>
+<tr>
+<td>补充复核用例</td>
+<td><code>python -B 检查附录/复核用例.py -v</code>，11 项通过</td>
+</tr>
+<tr>
+<td>Python 编译</td>
+<td><code>relaybox.py</code>、测试和检查附录通过编译检查</td>
+</tr>
+<tr>
+<td>安装脚本</td>
+<td>Git Bash <code>bash -n install.sh</code> 通过</td>
+</tr>
+<tr>
+<td>文档 Shell 命令</td>
+<td>说明书中的 Bash 代码块语法检查通过</td>
+</tr>
+<tr>
+<td>JavaScript</td>
+<td>面板页面和预览页脚本语法检查通过</td>
+</tr>
+<tr>
+<td>实机部署</td>
+<td>未运行真实 Linux 安装、systemd、Realm 和 TCP/UDP 收发测试</td>
+</tr>
+</tbody>
+</table>
+<h2>上线前建议验收</h2>
+<ol>
+<li>在目标 VPS 执行一键安装，确认首次密码交互可用。</li>
+<li>通过来源 IP 受限的安全组与防火墙规则访问 <code>http://VPS公网IP:8765</code>。</li>
+<li>添加一条测试 TCP 规则并验证入口监听和真实数据收发。</li>
+<li>单独测试 UDP 规则、服务重启和空规则集行为。</li>
+<li>在保留规则和密码的测试部署上升级，确认面板数据完整，并按维护计划重新应用 Realm。</li>
+<li>用一个 XBoard 测试节点核对订阅地址、协议参数和计费记录。</li>
+</ol>
+<p>详细操作步骤见<a href="%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E%E4%B9%A6.md">使用说明书</a>。</p>
+</article></main></body></html>
