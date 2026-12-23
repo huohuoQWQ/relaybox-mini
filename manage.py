@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import socket
 import sqlite3
 import subprocess
@@ -116,6 +117,20 @@ def wait_healthy(port):
 
 
 def address(port):
+    # An optional HTTPS drop-in can change both the public URL and the bind address.
+    try:
+        env = subprocess.check_output(["systemctl", "show", PANEL, "-p", "Environment", "--value"],
+                                      text=True, timeout=5)
+        settings = dict(item.split("=", 1) for item in shlex.split(env) if "=" in item)
+        if settings.get("RELAYBOX_HOST") == "127.0.0.1":
+            print(f"面板仅在本机监听 127.0.0.1:{port}，无需对外开放该端口。")
+            if settings.get("RELAYBOX_HTTPS_HOST"):
+                domain = relaybox.validate_host(settings["RELAYBOX_HTTPS_HOST"])
+                print(f"面板地址 https://{domain}/")
+            return
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("无法确认面板访问地址，请检查服务及反向代理设置。")
+        return
     hosts = []
     try:
         for item in subprocess.check_output(["hostname", "-I"], text=True, timeout=5).split():
@@ -366,7 +381,7 @@ class Manager:
             print("端口未更改。")
             return
         self.deploy({self.env: (f"RELAYBOX_PORT={port}\n".encode(), 0o600)}, port, previous, install=False)
-        print(f"面板端口已从 {old} 改为 {port}，健康检查通过。请同步更新防火墙和反向代理。")
+        print(f"面板端口已从 {old} 改为 {port}，健康检查通过。请核对访问地址及反向代理设置。")
         if previous[0] != "active":
             print("面板已恢复停止状态，选择 6 启动。")
         address(port)

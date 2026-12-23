@@ -57,6 +57,42 @@ command -v bash systemctl curl tar mktemp
 <h3>首次打开浏览器</h3>
 <p>面板默认监听所有 IPv4 网卡。在可信网络中直接打开 <code>http://192.0.2.10:18080/</code>，替换成实际地址和刚选的端口。无需建立 SSH 隧道。终端可能列出多块网卡地址。使用 NAT 时，请按云控制台显示的公网地址和端口映射访问。</p>
 <p><strong>公网登录前请配置 HTTPS。</strong> 面板以 root 身份运行，内置 HTTP 会明文传输密码和登录会话。建议通过 HTTPS 反向代理提供公网管理入口，限制原始端口的来源。更换端口后记得同步修改反向代理上游。</p>
+<h3>使用域名访问 HTTPS 面板（可选）</h3>
+<p>域名解析只负责指向服务器。默认面板端口提供 HTTP。要使用 <code>https://panel.example.com/</code>，需要在中转机配置接收 HTTPS 的服务和有效证书。以下以专用于面板的 Caddy 和 systemd 为例。先将示例域名换成自己的域名。检查 DNS 的 A 和 AAAA 记录、TCP 80 和 443 的占用及放行情况。已有网站时请合并站点配置，保留原有服务。安装器不会自动安装 Caddy。</p>
+<ol>
+<li>为 Caddy 的 systemd 服务添加以下设置，例如保存在 <code>/etc/systemd/system/caddy.service.d/relaybox.conf</code>。该文件让 Caddy 读取面板端口。</li>
+</ol>
+<pre><code class="language-ini">[Service]
+EnvironmentFile=/etc/relaybox/panel.env
+</code></pre>
+<ol start="2">
+<li>在 Caddyfile 添加站点。执行 <code>systemctl daemon-reload</code> 和 <code>systemctl reload caddy</code>，等待签发证书。先在外网确认登录页和 <code>/health</code> 能通过 HTTPS 打开。请使用域名的标准 HTTPS 地址，无需加面板端口。</li>
+</ol>
+<pre><code class="language-caddyfile">panel.example.com {
+    reverse_proxy 127.0.0.1:{$RELAYBOX_PORT}
+}
+</code></pre>
+<ol start="3">
+<li>确认 HTTPS 可用后，添加 <code>/etc/systemd/system/relaybox-panel.service.d/https.conf</code>。下方设置只适用于本机可信代理，代理须覆盖客户端传入的 <code>X-Forwarded-For</code>，传递单个真实来源地址。设置后面板按此地址统计登录失败次数。菜单 <code>3</code> 会显示配置的域名。</li>
+</ol>
+<pre><code class="language-ini">[Unit]
+After=caddy.service
+
+[Service]
+Environment=RELAYBOX_HOST=127.0.0.1
+Environment=RELAYBOX_COOKIE_SECURE=1
+Environment=RELAYBOX_TRUST_PROXY=1
+Environment=RELAYBOX_HTTPS_HOST=panel.example.com
+ExecStartPost=-/usr/bin/systemctl --no-block reload caddy.service
+</code></pre>
+<ol start="4">
+<li>执行以下命令并用浏览器重新登录。原始端口现在只供本机使用。按此配置，面板启动时会请求 Caddy 重载。用菜单 <code>4</code> 改端口后，请再次验证域名访问。</li>
+</ol>
+<pre><code class="language-bash">systemctl daemon-reload
+systemctl restart relaybox-panel
+curl -fsS https://panel.example.com/health
+</code></pre>
+<p>反向代理、证书和自定义 systemd 配置需要单独备份和维护。彻底卸载前请先移除对应代理站点与上述自定义设置。共享 Caddy 服务时务必保留其他站点配置。</p>
 <h2 id="s3">3. 用 VPS 数字菜单管理面板</h2>
 <p>安装后在 VPS 输入以下命令。普通账户使用 <code>sudo relaybox</code>。每次输入一个编号，再按回车。</p>
 <pre><code class="language-bash">relaybox
@@ -140,7 +176,7 @@ command -v bash systemctl curl tar mktemp
 <p>还没有安装或希望先看菜单时，运行下方命令后选 <code>1</code>。升级旧版可选 <code>2</code>。</p>
 <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/huohuoQWQ/relaybox-mini/main/install.sh | bash -s -- menu
 </code></pre>
-<p><strong>修改端口的操作顺序</strong>为先放行新的管理端口，选 <code>4</code> 并输入端口，更新反向代理或 NAT 映射，验证新页面能打开，最后关闭旧端口。原来已停止的面板会短暂启动做检查，然后恢复停止状态。需要登录时再选 <code>6</code>。</p>
+<p><strong>直接通过 HTTP 访问时</strong>，先放行新的管理端口，选 <code>4</code> 并输入端口，更新反向代理或 NAT 映射，验证新页面能打开，最后关闭旧端口。原来已停止的面板会短暂启动做检查，然后恢复停止状态。需要登录时再选 <code>6</code>。</p>
 <h2 id="s4">4. 在浏览器里添加和修改转发</h2>
 <table>
 <thead>
@@ -190,6 +226,43 @@ command -v bash systemctl curl tar mktemp
 <li>调整规则时点「编辑」，完成后点「保存修改」。停用可取消勾选再保存。删除需确认。上述操作都要再次应用才会改变转发。全部停用或删除后再应用，Realm 会停止并取消自启。</li>
 </ol>
 <p>列表显示数据库中的保存值。状态栏同时核对磁盘配置和服务状态。即使规则条数相同，目标地址和端口也可能已经改变。请检查「待应用」「已应用」或异常提示。</p>
+<h3>从中转机测试落地机</h3>
+<p>在规则列表点击对应行的「测试连通性」，结果显示在转发目标下方。测试使用<strong>已保存</strong>的目标地址和端口，即使尚未应用或规则已停用也可以测试。编辑中的内容要先保存。测试不会写入配置、重启 Realm 或改变现有转发。预览页只模拟结果。</p>
+<table>
+<thead>
+<tr>
+<th>测试显示</th>
+<th>含义和下一步</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TCP 已连通</td>
+<td>中转机能与目标建立 TCP 连接。耗时含域名解析。还需从客户端验证中转入口、TLS 和业务鉴权</td>
+</tr>
+<tr>
+<td>TCP 测试超时</td>
+<td>在约 5 秒内没有完成解析和建连。核对目标监听、来源放行和两端网络路径。超时本身不能确定拦截位置</td>
+</tr>
+<tr>
+<td>TCP 连接被拒绝</td>
+<td>收到了明确的拒绝响应。检查服务是否在目标地址和端口上监听，以及防火墙的拒绝策略</td>
+</tr>
+<tr>
+<td>域名解析失败、网络或主机不可达</td>
+<td>检查中转机的 DNS、IPv4 / IPv6 网络和路由</td>
+</tr>
+<tr>
+<td>仅支持公网单播地址</td>
+<td>检查会跳过内网、回环等地址。这个限制只影响测试按钮</td>
+</tr>
+<tr>
+<td>UDP 需用实际客户端确认</td>
+<td>UDP 没有 TCP 式握手。按钮不会发送无意义的数据包。请使用匹配协议的客户端验证收发，并核对目标日志</td>
+</tr>
+</tbody>
+</table>
+<p>一次只点一条规则，连续测试请间隔至少 1 秒。域名解析出多个地址时，每个地址族最多尝试一个公网地址，其中一个建连成功即显示已连通。结果仅代表当次测试，刷新列表会清除。两条规则可能指向不同落地机，请分别核对目标。</p>
 <h2 id="s5">5. 放行业务入口并验证</h2>
 <p>只开放所需协议与端口。云安全组、主机防火墙和目标端允许的来源均需核对。若已经使用 UFW，可按上表示例执行需要的那一行。无需安装或切换防火墙软件。</p>
 <pre><code class="language-bash">ufw allow 20001/tcp
@@ -238,7 +311,11 @@ ss -lntup
 </tr>
 <tr>
 <td>服务运行中，某条规则不通</td>
-<td>核对监听进程、协议、防火墙、目标地址解析和目标服务端口</td>
+<td>先点该规则的「测试连通性」，按第 4 节排查。测试通过后仍需检查入口与业务客户端</td>
+</tr>
+<tr>
+<td>HTTP 能打开，HTTPS 失败</td>
+<td>按第 2 节检查证书、443 监听和代理上游端口，确认访问的是标准 HTTPS 域名</td>
 </tr>
 <tr>
 <td>Realm 未运行</td>
@@ -293,7 +370,7 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 <h2>检查结论</h2>
 <p>安装器支持从 GitHub 获取源码。首次安装可自选面板端口和密码。安装后可在 VPS 运行 <code>relaybox</code>，通过数字菜单管理服务、备份、升级和卸载。说明书和界面采用通用的中转服务器与目标服务器示例。</p>
 <p>面板当前使用无 TLS 的 HTTP，并以 root 身份运行。直接暴露在公网会让密码和会话数据以明文传输，也会扩大服务器风险。使用者应通过云安全组和 VPS 防火墙限制来源地址。需要在公共网络管理时，应另行配置 HTTPS 反向代理与访问控制。</p>
-<p>真实 VPS 部署、Realm 转发流量、云安全组和主机防火墙配置尚未实测。本地测试通过不能代替这些验收。</p>
+<p>在一台 Linux VPS 上验证了面板健康检查、Caddy 反向代理、HTTPS 登录页和跳转。不同服务商的网络放行策略及实际业务收发需要在部署环境分别验收。</p>
 <h2>已检查与修复</h2>
 <table>
 <thead>
@@ -304,6 +381,21 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 </tr>
 </thead>
 <tbody>
+<tr>
+<td>入口已监听却无法判断目标是否可达</td>
+<td>逐条测试已保存的公网 TCP 目标，分辨超时、拒绝和解析失败等情况。UDP 显示验证方法</td>
+<td>目标测试、双栈、超时及真实本地 HTTP 接口测试</td>
+</tr>
+<tr>
+<td>测试接口滥用风险</td>
+<td>登录与 CSRF 校验、规则 ID 限定、固定解析结果、限制并发和频率，跳过非公网地址</td>
+<td><code>test_api_requires_login_csrf_and_only_a_saved_id</code>、<code>test_slow_resolver_limited_even_after_timeout</code></td>
+</tr>
+<tr>
+<td>本机反向代理导致所有用户共用登录限流</td>
+<td>仅在显式开启并只监听回环时读取本机可信代理转发的单个来源地址</td>
+<td>代理限流和 HTTPS 地址显示测试</td>
+</tr>
 <tr>
 <td>并发应用可能互相覆盖，读取规则的前后状态可能不一致</td>
 <td>应用流程由实例锁保护，配置和服务决策使用同一规则快照，并在异常时尝试恢复</td>
@@ -375,11 +467,15 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 <tbody>
 <tr>
 <td>项目单元测试</td>
-<td><code>python -B -m unittest discover -s tests -v</code>，52 项通过，其中 23 项覆盖安装和维护流程</td>
+<td><code>python -B -m unittest discover -s tests -v</code>，61 项通过，其中 24 项覆盖安装和维护流程</td>
 </tr>
 <tr>
 <td>补充复核</td>
 <td><code>python -B 检查附录/复核用例.py -v</code>，11 项通过</td>
+</tr>
+<tr>
+<td>浏览器</td>
+<td>本地面板登录及模拟成功、超时、UDP 提示和刷新通过。预览页面在 320 至 1120 像素的四种宽度下验证</td>
 </tr>
 <tr>
 <td>网络与端口</td>
@@ -399,7 +495,7 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 </tr>
 <tr>
 <td>真实部署</td>
-<td>尚未在 Linux VPS 运行完整安装、systemd 服务、转发收发与公网访问验收</td>
+<td>实测 HTTPS 证书、登录页、健康检查和 HTTP 跳转。转发业务仍需按规则验证</td>
 </tr>
 </tbody>
 </table>

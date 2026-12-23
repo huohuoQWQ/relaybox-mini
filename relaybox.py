@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import hashlib
 import hmac
 import http.cookies
@@ -12,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -149,6 +151,46 @@ def realm_config(rules: list[dict]) -> str:
     return output
 
 
+CHECK_TIMEOUT = 5.0
+
+
+def tcp_check(host: str, port: int, deadline: float) -> str:
+    """Try the first public address of each family, without sending application data."""
+    try:
+        records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        return "dns_error"
+    targets = {}
+    for family, _, _, _, address in records:
+        if family not in (socket.AF_INET, socket.AF_INET6):
+            continue
+        ip = ipaddress.ip_address(address[0])
+        # Connect to this exact numeric address. Never resolve the name a second time.
+        if (not ip.is_global or ip.is_multicast or ip.is_reserved
+                or (ip.version == 6 and (ip.ipv4_mapped or ip.is_site_local or ip.sixtofour))):
+            continue
+        targets.setdefault(family, address)
+    if not targets:
+        return "unsupported" if records else "dns_error"
+    failures = set()
+    for index, (family, address) in enumerate(targets.items()):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "timeout"
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.settimeout(remaining / (len(targets) - index))
+                sock.connect(address)
+            return "connected"
+        except TimeoutError:
+            failures.add("timeout")
+        except ConnectionRefusedError:
+            failures.add("refused")
+        except OSError as exc:
+            failures.add("unreachable" if exc.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH) else "failed")
+    return failures.pop() if len(failures) == 1 else "mixed"
+
+
 @dataclass
 class Settings:
     db: Path
@@ -159,6 +201,7 @@ class Settings:
     cookie_secure: bool = False
     realm_service: str = "relaybox-realm.service"
     verify_listeners: bool = False
+    trust_proxy: bool = False
 
 
 class RelayBox:
@@ -167,6 +210,9 @@ class RelayBox:
         self.login_failures: dict[str, list[float]] = {}
         self.login_lock = threading.Lock()
         self.apply_lock = threading.Lock()
+        self.check_lock = threading.Lock()
+        self.check_slots = threading.BoundedSemaphore(2)
+        self.next_check = 0.0
         self.next_cleanup = 0.0
         settings.db.parent.mkdir(parents=True, exist_ok=True)
         self._db_init()
@@ -242,6 +288,44 @@ class RelayBox:
                 return rule_id
             except sqlite3.IntegrityError as exc:
                 raise ValueError("同一协议和入口端口已被占用") from exc
+
+    def check_target(self, rule_id: int) -> dict:
+        with closing(self.connect()) as con:
+            row = con.execute("SELECT protocol, remote_host, remote_port FROM rules WHERE id=?", (rule_id,)).fetchone()
+        if row is None:
+            raise KeyError("找不到这条规则，请刷新列表")
+        result = dict(row)
+        if row["protocol"] == "udp":
+            return result | {"status": "udp"}
+        host, port = validate_host(row["remote_host"]), validate_port(row["remote_port"])
+        # DNS may outlive the request. Keep its slot until the worker actually exits.
+        started = time.monotonic()
+        with self.check_lock:
+            if started < self.next_check or not self.check_slots.acquire(blocking=False):
+                return result | {"status": "busy"}
+            self.next_check = started + 1
+        deadline = started + CHECK_TIMEOUT
+        status = "failed"
+
+        def run_check():
+            nonlocal status
+            try:
+                status = tcp_check(host, port, deadline)
+            except OSError:
+                status = "failed"
+            finally:
+                self.check_slots.release()
+
+        worker = threading.Thread(target=run_check, daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            self.check_slots.release()
+            raise
+        worker.join(max(0, deadline - time.monotonic()))
+        elapsed = time.monotonic() - started
+        return result | {"status": "timeout" if worker.is_alive() else status,
+                         "elapsed_ms": round(elapsed * 1000)}
 
     def delete_rule(self, rule_id: int):
         with closing(self.connect()) as con, con:
@@ -505,15 +589,83 @@ PAGE = r'''<!doctype html>
 <style>
 :root{color-scheme:light;--ink:#14213d;--muted:#718096;--line:#e6ebf2;--brand:#3569e8;--bg:#f5f7fb}*{box-sizing:border-box}body{margin:0;background:var(--bg);font:15px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink)}header{background:#fff;border-bottom:1px solid var(--line)}.top{max-width:1100px;margin:auto;padding:19px 24px;display:flex;align-items:center;justify-content:space-between}.brand{display:flex;gap:12px;align-items:center}.mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(145deg,#4785ff,#344dcd);color:white;display:grid;place-items:center;font-weight:800}.brand b{font-size:17px}.brand small{display:block;color:var(--muted);font-size:12px}.quiet{color:var(--muted);font-size:13px}button{font:inherit;cursor:pointer;border:0;border-radius:9px;padding:9px 14px;background:var(--brand);color:#fff;font-weight:650}button.secondary{background:#edf2ff;color:#3557ae}button.danger{background:#fff1f1;color:#bd4141}.logout{padding:7px 11px;background:#f3f5f8;color:#4d5c71}main{max-width:1100px;margin:28px auto;padding:0 24px}.notice{padding:14px 17px;border:1px solid #dce6ff;background:#f0f5ff;color:#344e86;border-radius:12px;margin-bottom:21px}.layout{display:grid;grid-template-columns:350px 1fr;gap:20px;align-items:start}.card{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 3px 12px #26385808}.card h2{margin:0;font-size:16px}.card-head{padding:18px 20px;border-bottom:1px solid var(--line)}.card-body{padding:19px 20px}label{display:block;font-size:13px;color:#4c5b70;margin-bottom:14px}input,select{display:block;width:100%;margin-top:6px;padding:10px 11px;border:1px solid #dce2eb;border-radius:8px;font:inherit;color:var(--ink);background:#fff}input:focus,select:focus{outline:2px solid #cbd9ff;border-color:#7899f2}.form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.check{display:flex;align-items:center;gap:9px}.check input{width:auto;margin:0}.form-actions{display:flex;gap:9px}.status{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:99px;font-size:12px;font-weight:700}.dot{width:7px;height:7px;border-radius:99px;background:currentColor}.online{background:#e9f8ef;color:#1c8b4d}.offline{background:#f2f3f5;color:#7a8492}.toolbar{padding:17px 19px;display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line)}.toolbar p{color:var(--muted);font-size:13px;margin:4px 0 0}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;min-width:660px}th,td{text-align:left;padding:13px 15px;border-bottom:1px solid #eff1f5;font-size:13px}th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#7c8798;background:#fbfcfe}td strong{font-size:14px}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;color:#42516b}.protocol{font-size:11px;padding:4px 7px;border-radius:6px;background:#eef3ff;color:#365db7;font-weight:700}.protocol.udp{background:#fff4df;color:#9b6a0b}.actions{display:flex;gap:6px}.actions button{padding:6px 9px;font-size:12px}.muted{color:var(--muted)}.empty{text-align:center;color:var(--muted);padding:46px 18px}.footer-note{color:var(--muted);font-size:12px;margin:16px 2px}.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#15233f;color:white;padding:11px 16px;border-radius:10px;box-shadow:0 8px 30px #15233f30;max-width:min(90vw,600px);z-index:5}.toast.error{background:#923c3c}.hidden{display:none}@media(max-width:850px){.layout{grid-template-columns:1fr}main{margin-top:18px}.top{padding:15px 18px}}@media(max-width:480px){main{padding:0 12px}.top{padding:13px}.card-body{padding:15px}.card-head{padding:15px}.toolbar{align-items:flex-start;flex-direction:column}.form-row{gap:7px}}
 .layout{grid-template-columns:350px minmax(0,1fr)}.card{min-width:0}.toolbar{flex-wrap:wrap}.apply-actions{display:flex;gap:8px;flex-wrap:wrap}.apply-actions button{padding:8px 11px;font-size:13px}.feedback{padding:12px 19px;background:#f3f6fc;color:#3557ae;font-size:13px;overflow-wrap:anywhere}.feedback.error{color:#9a3333;background:#fff1f1}#applyState{font-size:13px;color:#a25a0c;margin-top:4px}#applyState.ok{color:#187346}button:disabled{opacity:.65;cursor:wait}#noticeText{margin:0}.top{gap:10px;flex-wrap:wrap}@media(max-width:850px){.layout{grid-template-columns:minmax(0,1fr)}}
+.scroll{container-type:inline-size}table{min-width:0;table-layout:fixed}td,th{padding:14px 10px;overflow-wrap:anywhere}td:first-child,th:first-child{padding-left:18px;width:23%}th:nth-child(2){width:18%}th:last-child{width:118px}.rule-info,.endpoint,.actions{display:flex;flex-direction:column;align-items:flex-start;gap:6px}.actions{align-items:stretch}.actions div{display:flex;gap:6px}.actions div button{flex:1}.actions .check-target{background:#e5f6f3;color:#086458;white-space:nowrap}.result{font-size:12px;line-height:1.55;color:#495c76;overflow-wrap:anywhere}.result[data-kind=ok]{color:#167343}.result[data-kind=error]{color:#a72c31}.result:not(:empty){margin-top:6px}.result small{display:block;font-size:11px;color:#576a82}.endpoint code{overflow-wrap:anywhere}.offline{color:#596574}th{color:#55647a}
+@container (max-width:560px){table,tbody,td{display:block}thead{display:none}tr{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px;border-bottom:1px solid var(--line)}td,td:first-child{padding:0;width:auto;border:0}.rule-info,.endpoint,.actions{flex-direction:row;align-items:center;flex-wrap:wrap}.rule-info{justify-content:space-between}.rule-info strong{min-width:0}.endpoint:before,td.target:before{content:attr(data-label);font-size:12px;color:#526681;margin-right:6px}.actions{margin-top:2px;gap:8px}.actions div{gap:8px}.actions button{padding:9px 14px;font-size:13px}.actions .check-target{margin-right:auto}}
 </style></head><body><header><div class="top"><div class="brand"><div class="mark">R</div><div><b>RelayBox Mini</b><small>轻量端口转发管理</small></div></div><div style="display:flex;align-items:center;gap:13px"><span id="status" class="status offline"><i class="dot"></i><span>读取状态…</span></span><button id="logout" class="logout">退出</button></div></div></header>
-<main><div class="notice">客户端 → 中转服务器 → 目标服务器。保存后点击「应用到 Realm」提交所有启用的规则。应用可能中断现有连接，请先测试入口再切换流量。</div><div class="layout"><section class="card"><div class="card-head"><h2 id="formTitle">添加转发规则</h2></div><div class="card-body"><form id="ruleForm"><label>规则名称<input name="name" maxlength="60" placeholder="例如：业务 TCP" required></label><div class="form-row"><label>传输协议<select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label><label>中转入口端口<input name="local_port" type="number" min="1" max="65535" placeholder="20001" required></label></div><label>目标地址<input name="remote_host" placeholder="目标 IP 或域名" required></label><label>目标服务端口<input name="remote_port" type="number" min="1" max="65535" placeholder="443" required></label><label class="check"><input name="enabled" type="checkbox" checked> 启用这条规则</label><div class="form-actions"><button type="submit" id="saveBtn">保存规则</button><button type="button" id="cancelEdit" class="secondary hidden">取消编辑</button></div></form></div></section>
-<section class="card"><div class="toolbar"><div><h2>转发规则</h2><p id="ruleCount">加载中…</p><div id="applyState" aria-live="polite"></div></div><div class="apply-actions"><button class="secondary" id="refreshBtn">刷新</button><button id="applyBtn">应用到 Realm</button><button class="secondary" id="forceBtn">强制重新应用</button></div></div><div id="warning" role="alert" class="feedback error hidden"></div><div id="feedback" role="status" class="feedback hidden"></div><div class="scroll"><table><thead><tr><th>规则</th><th>协议</th><th>入口</th><th>转发目标</th><th>保存状态</th><th>操作</th></tr></thead><tbody id="ruleRows"></tbody></table><div id="empty" class="empty hidden">还没有转发规则<br><small>在左侧添加第一条 TCP 或 UDP 规则</small></div></div></section></div><p class="footer-note">入口绑定在 0.0.0.0。首次使用前，请在 VPS 防火墙和云防火墙中只开放所需协议与端口。</p></main><div id="toast" class="toast hidden"></div>
+<main><div class="notice">客户端 → 中转服务器 → 目标服务器。保存后可先点「测试连通性」检查目标，再点「应用到 Realm」提交所有启用的规则。应用可能中断现有连接。</div><div class="layout"><section class="card"><div class="card-head"><h2 id="formTitle">添加转发规则</h2></div><div class="card-body"><form id="ruleForm"><label>规则名称<input name="name" maxlength="60" placeholder="例如：业务 TCP" required></label><div class="form-row"><label>传输协议<select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label><label>中转入口端口<input name="local_port" type="number" min="1" max="65535" placeholder="20001" required></label></div><label>目标地址<input name="remote_host" placeholder="目标 IP 或域名" required></label><label>目标服务端口<input name="remote_port" type="number" min="1" max="65535" placeholder="443" required></label><label class="check"><input name="enabled" type="checkbox" checked> 启用这条规则</label><div class="form-actions"><button type="submit" id="saveBtn">保存规则</button><button type="button" id="cancelEdit" class="secondary hidden">取消编辑</button></div></form></div></section>
+<section class="card"><div class="toolbar"><div><h2>转发规则</h2><p id="ruleCount">加载中…</p><div id="applyState" aria-live="polite"></div></div><div class="apply-actions"><button class="secondary" id="refreshBtn">刷新</button><button id="applyBtn">应用到 Realm</button><button class="secondary" id="forceBtn">强制重新应用</button></div></div><div id="warning" role="alert" class="feedback error hidden"></div><div id="feedback" role="status" class="feedback hidden"></div><div class="scroll"><table><thead><tr><th>规则与保存状态</th><th>中转入口</th><th>转发目标</th><th>操作</th></tr></thead><tbody id="ruleRows"></tbody></table><div id="empty" class="empty hidden">还没有转发规则<br><small>在左侧添加第一条 TCP 或 UDP 规则</small></div></div></section></div><p class="footer-note">测试只检查中转机到目标的 TCP 连接。请用实际客户端确认入口和业务收发。入口绑定在 0.0.0.0。首次使用前，请在 VPS 防火墙和云防火墙中只开放所需协议与端口。</p></main><div id="toast" class="toast hidden"></div>
 <script>
 const csrf=__CSRF__;let rules=[];let editing=null;let toastTimer;const $=s=>document.querySelector(s);
 function showToast(message,error=false){const el=$('#toast');el.textContent=message;el.classList.toggle('error',error);el.classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.add('hidden'),3600)}
 async function api(path,options={}){const headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(options.headers||{})};const response=await fetch(path,{...options,headers});let data={};try{data=await response.json()}catch{}if(response.status===401){location.reload();throw new Error('登录已过期')}if(!response.ok)throw new Error(data.error||`请求失败 (${response.status})`);return data}
 function element(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
-function render(){const body=$('#ruleRows');body.replaceChildren();$('#ruleCount').textContent=`${rules.length} 条规则 · TCP + UDP`;$('#empty').classList.toggle('hidden',rules.length!==0);for(const rule of rules){const tr=document.createElement('tr');let td=element('td');td.append(element('strong',rule.name));tr.append(td);td=document.createElement('td');td.append(element('span',rule.protocol.toUpperCase(),`protocol ${rule.protocol}`));tr.append(td);td=document.createElement('td');td.append(element('code',`0.0.0.0:${rule.local_port}`));tr.append(td);td=document.createElement('td');td.append(element('code',`${rule.remote_host.includes(':')?'['+rule.remote_host+']':rule.remote_host}:${rule.remote_port}`));tr.append(td);td=document.createElement('td');td.append(element('span',rule.enabled?'已启用':'已停用',`status ${rule.enabled?'online':'offline'}`));tr.append(td);td=document.createElement('td');const actions=element('div',undefined,'actions');const edit=element('button','编辑','secondary');edit.type='button';edit.addEventListener('click',()=>beginEdit(rule));const del=element('button','删除','danger');del.type='button';del.addEventListener('click',()=>removeRule(rule));actions.append(edit,del);td.append(actions);tr.append(td);body.append(tr)}}
+async function checkTarget(rule,button,result){
+ button.disabled=true;
+ button.textContent='测试中…';
+ result.dataset.kind='';
+ result.textContent='正在从中转机测试…';
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),12000);
+ try{
+   const data=await api('/api/rules/'+rule.id+'/check',{method:'POST',body:'{}',signal:controller.signal});
+   if(['protocol','remote_host','remote_port'].some(k=>data[k]!==rule[k]))throw new Error('目标已变更，请刷新后再试');
+   const labels={connected:'TCP 已连通',refused:'TCP 连接被拒绝',timeout:'TCP 测试超时',
+     dns_error:'域名解析失败',unreachable:'网络或主机不可达',unsupported:'仅支持公网单播地址',
+     mixed:'IPv4 和 IPv6 均未连通',failed:'无法建立 TCP 连接',udp:'UDP 需用实际客户端收发数据确认，未发送测试包'};
+   const note=['udp','unsupported'].includes(data.status);
+   result.dataset.kind=note?'':data.status==='connected'?'ok':'error';
+   const duration=Number.isFinite(data.elapsed_ms)?' · '+data.elapsed_ms+' ms':'';
+   result.textContent=(data.preview?'模拟 · ':'')+(labels[data.status]||'测试无结果')+duration;
+   if(!note)result.append(element('small',new Date().toLocaleTimeString()+' · 中转机 → 目标'));
+ }catch(err){
+   result.dataset.kind='error';
+   result.textContent=err.name==='AbortError'?'面板未及时响应，请重试':err.message;
+ }finally{
+   clearTimeout(timer);
+   button.disabled=false;
+   button.textContent='测试连通性';
+ }
+}
+function render(){
+ const body=$('#ruleRows');
+ body.replaceChildren();
+ $('#ruleCount').textContent=rules.length+' 条规则 · TCP + UDP';
+ $('#empty').classList.toggle('hidden',rules.length!==0);
+ for(const rule of rules){
+   const tr=element('tr');
+   function cell(cls,label){
+     const td=element('td',undefined,cls);
+     if(label)td.dataset.label=label;
+     tr.append(td);
+     return td;
+   }
+   const info=element('div',undefined,'rule-info');
+   info.append(element('strong',rule.name),element('span',rule.enabled?'已启用':'已停用','status '+(rule.enabled?'online':'offline')));
+   cell().append(info);
+   const entry=element('div',undefined,'endpoint');
+   entry.dataset.label='入口';
+   entry.append(element('span',rule.protocol.toUpperCase(),'protocol '+rule.protocol),element('code','0.0.0.0:'+rule.local_port));
+   cell().append(entry);
+   const target=cell('target','目标');
+   const host=rule.remote_host.includes(':')?'['+rule.remote_host+']':rule.remote_host;
+   const result=element('div',undefined,'result');
+   result.setAttribute('role','status');
+   target.append(element('code',host+':'+rule.remote_port),result);
+   const actions=element('div',undefined,'actions');
+   const test=element('button','测试连通性','check-target');
+   test.title='从中转机测试已保存的目标，UDP 需用实际客户端验证';
+   test.addEventListener('click',()=>checkTarget(rule,test,result));
+   const pair=element('div');
+   const edit=element('button','编辑','secondary');
+   edit.addEventListener('click',()=>beginEdit(rule));
+   const del=element('button','删除','danger');
+   del.addEventListener('click',()=>removeRule(rule));
+   pair.append(edit,del);
+   actions.append(test,pair);
+   cell().append(actions);
+   body.append(tr);
+ }
+}
 let refreshId=0;
 function message(id,text,error=false){
  const view=$(id);
@@ -690,11 +842,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json({"error": "未找到"}, 404)
 
+    def _login_address(self):
+        peer = self.client_address[0]
+        settings = self.app.settings
+        if settings.trust_proxy and settings.panel_host == peer == "127.0.0.1":
+            try:
+                return str(ipaddress.ip_address(self.headers.get("X-Forwarded-For", "")))
+            except ValueError:
+                pass
+        return peer
+
     def do_POST(self):
         path = urlparse(self.path).path
         if path == "/login":
             try:
-                address = self.client_address[0]
+                address = self._login_address()
                 retry_after = self.app.login_retry_after(address)
                 if retry_after:
                     self._json({"error": f"尝试次数过多，请 {retry_after} 秒后再试"}, 429)
@@ -729,7 +891,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "会话无效或已过期"}, 403)
             return
         try:
-            if path == "/api/rules":
+            if match := re.fullmatch(r"/api/rules/([1-9][0-9]{0,18})/check", path):
+                rule_id = int(match[1])
+                if rule_id > 2**63 - 1 or self._body() != {} or urlparse(self.path).query:
+                    raise ValueError("请只选择一条已保存的规则")
+                try:
+                    result = self.app.check_target(rule_id)
+                except KeyError:
+                    self._json({"error": "找不到这条规则，请刷新列表"}, 404)
+                    return
+                if result["status"] == "busy":
+                    self._json({"error": "测试繁忙，请稍后再试"}, 429)
+                    return
+                self._json(result)
+            elif path == "/api/rules":
                 rule = validate_rule(self._body())
                 rule_id = self.app.save_rule(rule)
                 self._json({"id": rule_id}, 201)
@@ -825,6 +1000,7 @@ def main():
         panel_host=os.environ.get("RELAYBOX_HOST", "127.0.0.1"),
         panel_port=int(os.environ.get("RELAYBOX_PORT", "8765")),
         verify_listeners=True,
+        trust_proxy=os.environ.get("RELAYBOX_TRUST_PROXY") == "1",
         cookie_secure=os.environ.get("RELAYBOX_COOKIE_SECURE", "0").lower() in ("1", "true", "yes"),
     )
     if os.geteuid() != 0:

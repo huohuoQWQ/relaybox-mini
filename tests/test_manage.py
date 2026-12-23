@@ -295,6 +295,14 @@ real_wait_healthy = m.wait_healthy
 
 
 class UnitPathsTests(unittest.TestCase):
+    def test_https_address_with_local_listener(self):
+        env = 'RELAYBOX_HOST=127.0.0.1 RELAYBOX_HTTPS_HOST=panel.example.org'
+        with patch.object(m.subprocess, 'check_output', return_value=env), redirect_stdout(io.StringIO()) as output:
+            m.address(18080)
+        self.assertIn('https://panel.example.org/', output.getvalue())
+        self.assertIn('127.0.0.1:18080', output.getvalue())
+        self.assertNotIn('http://', output.getvalue())
+
     def test_systemd_missing_or_external_unit(self):
         with TemporaryDirectory() as tmp, patch.object(m.subprocess, "run") as show:
             show.return_value.stdout = "LoadState=not-found\nFragmentPath=\n"
