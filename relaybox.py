@@ -506,7 +506,7 @@ PAGE = r'''<!doctype html>
 :root{color-scheme:light;--ink:#14213d;--muted:#718096;--line:#e6ebf2;--brand:#3569e8;--bg:#f5f7fb}*{box-sizing:border-box}body{margin:0;background:var(--bg);font:15px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink)}header{background:#fff;border-bottom:1px solid var(--line)}.top{max-width:1100px;margin:auto;padding:19px 24px;display:flex;align-items:center;justify-content:space-between}.brand{display:flex;gap:12px;align-items:center}.mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(145deg,#4785ff,#344dcd);color:white;display:grid;place-items:center;font-weight:800}.brand b{font-size:17px}.brand small{display:block;color:var(--muted);font-size:12px}.quiet{color:var(--muted);font-size:13px}button{font:inherit;cursor:pointer;border:0;border-radius:9px;padding:9px 14px;background:var(--brand);color:#fff;font-weight:650}button.secondary{background:#edf2ff;color:#3557ae}button.danger{background:#fff1f1;color:#bd4141}.logout{padding:7px 11px;background:#f3f5f8;color:#4d5c71}main{max-width:1100px;margin:28px auto;padding:0 24px}.notice{padding:14px 17px;border:1px solid #dce6ff;background:#f0f5ff;color:#344e86;border-radius:12px;margin-bottom:21px}.layout{display:grid;grid-template-columns:350px 1fr;gap:20px;align-items:start}.card{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 3px 12px #26385808}.card h2{margin:0;font-size:16px}.card-head{padding:18px 20px;border-bottom:1px solid var(--line)}.card-body{padding:19px 20px}label{display:block;font-size:13px;color:#4c5b70;margin-bottom:14px}input,select{display:block;width:100%;margin-top:6px;padding:10px 11px;border:1px solid #dce2eb;border-radius:8px;font:inherit;color:var(--ink);background:#fff}input:focus,select:focus{outline:2px solid #cbd9ff;border-color:#7899f2}.form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.check{display:flex;align-items:center;gap:9px}.check input{width:auto;margin:0}.form-actions{display:flex;gap:9px}.status{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:99px;font-size:12px;font-weight:700}.dot{width:7px;height:7px;border-radius:99px;background:currentColor}.online{background:#e9f8ef;color:#1c8b4d}.offline{background:#f2f3f5;color:#7a8492}.toolbar{padding:17px 19px;display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line)}.toolbar p{color:var(--muted);font-size:13px;margin:4px 0 0}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;min-width:660px}th,td{text-align:left;padding:13px 15px;border-bottom:1px solid #eff1f5;font-size:13px}th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#7c8798;background:#fbfcfe}td strong{font-size:14px}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;color:#42516b}.protocol{font-size:11px;padding:4px 7px;border-radius:6px;background:#eef3ff;color:#365db7;font-weight:700}.protocol.udp{background:#fff4df;color:#9b6a0b}.actions{display:flex;gap:6px}.actions button{padding:6px 9px;font-size:12px}.muted{color:var(--muted)}.empty{text-align:center;color:var(--muted);padding:46px 18px}.footer-note{color:var(--muted);font-size:12px;margin:16px 2px}.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#15233f;color:white;padding:11px 16px;border-radius:10px;box-shadow:0 8px 30px #15233f30;max-width:min(90vw,600px);z-index:5}.toast.error{background:#923c3c}.hidden{display:none}@media(max-width:850px){.layout{grid-template-columns:1fr}main{margin-top:18px}.top{padding:15px 18px}}@media(max-width:480px){main{padding:0 12px}.top{padding:13px}.card-body{padding:15px}.card-head{padding:15px}.toolbar{align-items:flex-start;flex-direction:column}.form-row{gap:7px}}
 .layout{grid-template-columns:350px minmax(0,1fr)}.card{min-width:0}.toolbar{flex-wrap:wrap}.apply-actions{display:flex;gap:8px;flex-wrap:wrap}.apply-actions button{padding:8px 11px;font-size:13px}.feedback{padding:12px 19px;background:#f3f6fc;color:#3557ae;font-size:13px;overflow-wrap:anywhere}.feedback.error{color:#9a3333;background:#fff1f1}#applyState{font-size:13px;color:#a25a0c;margin-top:4px}#applyState.ok{color:#187346}button:disabled{opacity:.65;cursor:wait}#noticeText{margin:0}.top{gap:10px;flex-wrap:wrap}@media(max-width:850px){.layout{grid-template-columns:minmax(0,1fr)}}
 </style></head><body><header><div class="top"><div class="brand"><div class="mark">R</div><div><b>RelayBox Mini</b><small>轻量端口转发管理</small></div></div><div style="display:flex;align-items:center;gap:13px"><span id="status" class="status offline"><i class="dot"></i><span>读取状态…</span></span><button id="logout" class="logout">退出</button></div></div></header>
-<main><div class="notice">仅管理 TCP / UDP 端口转发。XBoard 继续负责节点、用户和订阅。保存后点击「应用到 Realm」提交所有启用的规则。变更时可能中断连接，请先确认入口可用，再切换 XBoard 节点。</div><div class="layout"><section class="card"><div class="card-head"><h2 id="formTitle">添加转发规则</h2></div><div class="card-body"><form id="ruleForm"><label>规则名称<input name="name" maxlength="60" placeholder="例如：日本 REALITY" required></label><div class="form-row"><label>传输协议<select name="protocol"><option value="tcp">TCP · REALITY</option><option value="udp">UDP · Hysteria2</option></select></label><label>中转入口端口<input name="local_port" type="number" min="1" max="65535" placeholder="20001" required></label></div><label>落地机地址<input name="remote_host" placeholder="落地机 IP 或域名" required></label><label>落地服务端口<input name="remote_port" type="number" min="1" max="65535" placeholder="443" required></label><label class="check"><input name="enabled" type="checkbox" checked> 启用这条规则</label><div class="form-actions"><button type="submit" id="saveBtn">保存规则</button><button type="button" id="cancelEdit" class="secondary hidden">取消编辑</button></div></form></div></section>
+<main><div class="notice">客户端 → 中转服务器 → 目标服务器。保存后点击「应用到 Realm」提交所有启用的规则。应用可能中断现有连接，请先测试入口再切换流量。</div><div class="layout"><section class="card"><div class="card-head"><h2 id="formTitle">添加转发规则</h2></div><div class="card-body"><form id="ruleForm"><label>规则名称<input name="name" maxlength="60" placeholder="例如：业务 TCP" required></label><div class="form-row"><label>传输协议<select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label><label>中转入口端口<input name="local_port" type="number" min="1" max="65535" placeholder="20001" required></label></div><label>目标地址<input name="remote_host" placeholder="目标 IP 或域名" required></label><label>目标服务端口<input name="remote_port" type="number" min="1" max="65535" placeholder="443" required></label><label class="check"><input name="enabled" type="checkbox" checked> 启用这条规则</label><div class="form-actions"><button type="submit" id="saveBtn">保存规则</button><button type="button" id="cancelEdit" class="secondary hidden">取消编辑</button></div></form></div></section>
 <section class="card"><div class="toolbar"><div><h2>转发规则</h2><p id="ruleCount">加载中…</p><div id="applyState" aria-live="polite"></div></div><div class="apply-actions"><button class="secondary" id="refreshBtn">刷新</button><button id="applyBtn">应用到 Realm</button><button class="secondary" id="forceBtn">强制重新应用</button></div></div><div id="warning" role="alert" class="feedback error hidden"></div><div id="feedback" role="status" class="feedback hidden"></div><div class="scroll"><table><thead><tr><th>规则</th><th>协议</th><th>入口</th><th>转发目标</th><th>保存状态</th><th>操作</th></tr></thead><tbody id="ruleRows"></tbody></table><div id="empty" class="empty hidden">还没有转发规则<br><small>在左侧添加第一条 TCP 或 UDP 规则</small></div></div></section></div><p class="footer-note">入口绑定在 0.0.0.0。首次使用前，请在 VPS 防火墙和云防火墙中只开放所需协议与端口。</p></main><div id="toast" class="toast hidden"></div>
 <script>
 const csrf=__CSRF__;let rules=[];let editing=null;let toastTimer;const $=s=>document.querySelector(s);
@@ -782,6 +782,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 500)
 
 
+def prompt_password() -> str:
+    import getpass
+    import warnings
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            first = getpass.getpass("设置面板密码（至少 12 个字符，输入不显示） ")
+            second = getpass.getpass("再次输入面板密码 ")
+    except getpass.GetPassWarning as exc:
+        raise RuntimeError("无法隐藏输入，请在交互式终端设置密码。") from exc
+    if len(first) < 12 or first != second:
+        raise ValueError("两次密码必须一致，且至少包含 12 个字符。")
+    if len(first.encode("utf-8")) > 8192:
+        raise ValueError("面板密码过长，请控制在 8192 字节以内。")
+    return first
+
+
 def main():
     parser = argparse.ArgumentParser(description="RelayBox Mini port-forward panel")
     group = parser.add_mutually_exclusive_group()
@@ -790,28 +808,14 @@ def main():
     args = parser.parse_args()
     auth_path = Path(os.environ.get("RELAYBOX_AUTH_FILE", "/etc/relaybox/password.json"))
     if args.init_password or args.set_password:
-        import getpass
-        import warnings
-
         if args.init_password and auth_path.exists():
             print("面板密码已存在。如需修改，请使用 --set-password。", file=sys.stderr)
             return 1
         try:
-            with warnings.catch_warnings():
-                # Never allow getpass to fall back to reading echoed input.
-                warnings.simplefilter("error", getpass.GetPassWarning)
-                first = getpass.getpass("设置 RelayBox 面板密码（至少 12 个字符） ")
-                second = getpass.getpass("再次输入面板密码 ")
-        except getpass.GetPassWarning:
-            print("无法隐藏输入，请在交互式终端设置密码。", file=sys.stderr)
+            write_password(auth_path, prompt_password())
+        except (ValueError, RuntimeError, KeyboardInterrupt, EOFError) as exc:
+            print(str(exc) or "密码设置已取消。", file=sys.stderr)
             return 1
-        except (EOFError, KeyboardInterrupt):
-            print("密码设置已取消。", file=sys.stderr)
-            return 1
-        if len(first) < 12 or first != second:
-            print("两次密码必须一致，且至少包含 12 个字符。", file=sys.stderr)
-            return 1
-        write_password(auth_path, first)
         print("首次面板密码已安全保存。" if args.init_password else "面板密码已更新。")
         return 0
     settings = Settings(

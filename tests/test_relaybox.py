@@ -31,7 +31,7 @@ class RelayBoxTests(unittest.TestCase):
 
     def rule(self, **overrides):
         return relaybox.validate_rule({
-            "name": "Japan Reality", "protocol": "tcp", "local_port": 20001,
+            "name": "Example TCP", "protocol": "tcp", "local_port": 20001,
             "remote_host": "198.51.100.20", "remote_port": 443, "enabled": True,
             **overrides,
         })
@@ -104,7 +104,7 @@ class RelayBoxTests(unittest.TestCase):
     def test_realm_config_separates_tcp_and_udp(self):
         rules = [
             self.rule(),
-            self.rule(name="Japan Hysteria2", protocol="udp", local_port=20002,
+            self.rule(name="Example UDP", protocol="udp", local_port=20002,
                       remote_host="node.example", remote_port=8443),
             self.rule(name="Disabled", local_port=20003, enabled=False),
         ]

@@ -18,8 +18,8 @@ import relaybox as rb
 
 
 def rule(**changes):
-    return rb.validate_rule(dict(name="Tokyo", protocol="tcp", enabled=True,
-                                 local_port=20001, remote_host="tokyo.example",
+    return rb.validate_rule(dict(name="Example", protocol="tcp", enabled=True,
+                                 local_port=20001, remote_host="target.example",
                                  remote_port=8443) | changes)
 
 
@@ -193,7 +193,7 @@ class Review(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 first.result(timeout=4)
             second.result(timeout=4)
-        self.assertEqual(self.endpoints()[0]["remote"], "tokyo.example:9443")
+        self.assertEqual(self.endpoints()[0]["remote"], "target.example:9443")
 
     def test_fractional_port(self):
         """小数端口应拒绝，不能截断。"""

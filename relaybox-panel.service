@@ -9,7 +9,7 @@ Group=root
 WorkingDirectory=/opt/relaybox-mini
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=RELAYBOX_HOST=0.0.0.0
-Environment=RELAYBOX_PORT=8765
+EnvironmentFile=/etc/relaybox/panel.env
 ExecStart=/usr/bin/python3 /opt/relaybox-mini/relaybox.py
 Restart=on-failure
 RestartSec=3
