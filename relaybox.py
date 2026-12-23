@@ -204,12 +204,78 @@ class Settings:
     trust_proxy: bool = False
 
 
+class TrafficMonitor:
+    """Keep only the most recent sample, with one bounded worker per panel."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.data = {'status': 'idle'}
+        self.process = None
+        self.next_start = 0.0
+
+    def snapshot(self):
+        with self.lock:
+            return self.data.copy()
+
+    def start(self, rule, pid, peers):
+        with self.lock:
+            if self.process is not None or time.monotonic() < self.next_start:
+                raise ValueError('已有检测或操作太频繁，请稍后再试。')
+            payload = json.dumps({'rule': rule, 'pid': pid, 'peers': peers}).encode('ascii')
+            worker = Path(__file__).with_name('traffic.py')
+            proc = subprocess.Popen([sys.executable, '-IB', str(worker)], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.data = {'status': 'starting', 'run': secrets.token_hex(10), 'rule_id': rule['id'],
+                         'protocol': rule['protocol'], 'local_port': rule['local_port'],
+                         'remote_host': rule['remote_host'], 'remote_port': rule['remote_port']}
+            self.process = proc
+            self.next_start = time.monotonic() + 2
+            try:
+                threading.Thread(target=self._read, args=(proc, payload), daemon=True).start()
+            except RuntimeError:
+                proc.kill()
+                proc.communicate()
+                self.process = None
+                self.data = {'status': 'idle'}
+                raise
+            return self.data.copy()
+
+    def stop(self, run):
+        with self.lock:
+            if self.process is not None and run == self.data['run']:
+                self.data['status'] = 'stopped'
+                self.process.terminate()
+            return self.data.copy()
+
+    def _read(self, proc, payload):
+        try:
+            with proc:
+                with proc.stdin:
+                    proc.stdin.write(payload)
+                for line in proc.stdout:
+                    sample = json.loads(line)
+                    with self.lock:
+                        if self.data['status'] != 'stopped':
+                            self.data.update(sample)
+        except (OSError, ValueError):
+            pass
+        finally:
+            with self.lock:
+                if self.data['status'] not in ('stopped', 'error'):
+                    if (proc.returncode == 0 and self.data.get('duration')
+                            and self.data.get('elapsed') == self.data['duration']):
+                        self.data['status'] = 'done'
+                    else:
+                        self.data.update(status='error', error='检测超时或计数器不可用，请检查系统依赖。')
+                self.process = None
+
+
 class RelayBox:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.login_failures: dict[str, list[float]] = {}
         self.login_lock = threading.Lock()
         self.apply_lock = threading.Lock()
+        self.traffic = TrafficMonitor()
         self.check_lock = threading.Lock()
         self.check_slots = threading.BoundedSemaphore(2)
         self.next_check = 0.0
@@ -288,6 +354,29 @@ class RelayBox:
                 return rule_id
             except sqlite3.IntegrityError as exc:
                 raise ValueError("同一协议和入口端口已被占用") from exc
+
+    def start_traffic(self, rule_id):
+        with self.apply_lock:
+            rule = next((r for r in self.list_rules() if r['id'] == rule_id), None)
+            if rule is None:
+                raise KeyError('找不到这条规则，请刷新列表')
+            if not rule['enabled']:
+                raise ValueError('请先启用该规则并应用到 Realm。')
+            raw = self._read_config()
+            if not raw or self._confirmed() != hashlib.sha256(raw).hexdigest():
+                raise ValueError('尚未确认当前配置，请核对并应用到 Realm。')
+            endpoints = self._endpoints(raw)
+            wanted = self._endpoints(realm_config([rule]).encode())[0]
+            if wanted not in endpoints:
+                raise ValueError('这条规则尚未应用，请先核对并应用到 Realm。')
+            if self.service_state() != 'active':
+                raise ValueError('Realm 当前未运行，请检查服务状态。')
+            pid = self._main_pid()
+            self._check_listeners({(rule['protocol'], rule['local_port'])}, pid)
+            peers = [ep['remote'].rsplit(':', 1)[0].strip('[]') for ep in endpoints
+                     if ep != wanted and ep.get('network') == wanted['network']
+                     and ep['remote'].endswith(':' + str(rule['remote_port']))]
+            return self.traffic.start(rule, pid, peers)
 
     def check_target(self, rule_id: int) -> dict:
         with closing(self.connect()) as con:
@@ -591,14 +680,98 @@ PAGE = r'''<!doctype html>
 .layout{grid-template-columns:350px minmax(0,1fr)}.card{min-width:0}.toolbar{flex-wrap:wrap}.apply-actions{display:flex;gap:8px;flex-wrap:wrap}.apply-actions button{padding:8px 11px;font-size:13px}.feedback{padding:12px 19px;background:#f3f6fc;color:#3557ae;font-size:13px;overflow-wrap:anywhere}.feedback.error{color:#9a3333;background:#fff1f1}#applyState{font-size:13px;color:#a25a0c;margin-top:4px}#applyState.ok{color:#187346}button:disabled{opacity:.65;cursor:wait}#noticeText{margin:0}.top{gap:10px;flex-wrap:wrap}@media(max-width:850px){.layout{grid-template-columns:minmax(0,1fr)}}
 .scroll{container-type:inline-size}table{min-width:0;table-layout:fixed}td,th{padding:14px 10px;overflow-wrap:anywhere}td:first-child,th:first-child{padding-left:18px;width:23%}th:nth-child(2){width:18%}th:last-child{width:118px}.rule-info,.endpoint,.actions{display:flex;flex-direction:column;align-items:flex-start;gap:6px}.actions{align-items:stretch}.actions div{display:flex;gap:6px}.actions div button{flex:1}.actions .check-target{background:#e5f6f3;color:#086458;white-space:nowrap}.result{font-size:12px;line-height:1.55;color:#495c76;overflow-wrap:anywhere}.result[data-kind=ok]{color:#167343}.result[data-kind=error]{color:#a72c31}.result:not(:empty){margin-top:6px}.result small{display:block;font-size:11px;color:#576a82}.endpoint code{overflow-wrap:anywhere}.offline{color:#596574}th{color:#55647a}
 @container (max-width:560px){table,tbody,td{display:block}thead{display:none}tr{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px;border-bottom:1px solid var(--line)}td,td:first-child{padding:0;width:auto;border:0}.rule-info,.endpoint,.actions{flex-direction:row;align-items:center;flex-wrap:wrap}.rule-info{justify-content:space-between}.rule-info strong{min-width:0}.endpoint:before,td.target:before{content:attr(data-label);font-size:12px;color:#526681;margin-right:6px}.actions{margin-top:2px;gap:8px}.actions div{gap:8px}.actions button{padding:9px 14px;font-size:13px}.actions .check-target{margin-right:auto}}
+#flow{border:1px solid var(--line);border-radius:18px;width:min(94vw,590px);padding:22px;color:var(--ink);box-shadow:0 24px 70px #10244126}#flow::backdrop{background:#10244166}.flow-top,.flow-actions{display:flex;gap:12px;align-items:center;justify-content:space-between}.flow-top h2{margin:0;font-size:18px}.flow-top b{font-size:14px;color:#086458}#flowRoute,#flowNote{display:block;color:#536781;overflow-wrap:anywhere;font-size:13px;margin-top:6px}#flowProgress{width:100%;height:10px;accent-color:#087f73;margin:12px 0}#flowTips{font-size:14px;margin:0 0 13px}.flow-grid{display:grid;grid-template-columns:1.75fr .8fr 1.15fr 1.25fr;gap:5px;align-items:center;text-align:right;color:#536781;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums;padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.flow-grid>:first-child{text-align:left}#flowRows .flow-grid{color:var(--ink)}#flowRows .flow-grid.live span:nth-child(2){color:#06765d;font-weight:700}#flowSummary{color:#30508d;background:#edf4ff;border-radius:10px;padding:11px 13px;margin:16px 0 8px;font-size:14px}#flowSummary.good{color:#086458;background:#e5f6f3}#flowSummary.warn{color:#84400a;background:#fff4df}.flow-actions{justify-content:flex-end;margin-top:18px}.flow-actions button{font-size:14px}#flowStop[hidden]{display:none}.actions .measure{white-space:nowrap}.actions .measure:only-of-type{min-height:34px}
+@media(max-width:480px){#flow{padding:15px 12px}.flow-grid{font-size:12px;grid-template-columns:1.65fr .65fr 1.08fr 1.18fr;gap:3px}.flow-top h2{font-size:16px}.flow-actions button{padding:8px 12px}}
 </style></head><body><header><div class="top"><div class="brand"><div class="mark">R</div><div><b>RelayBox Mini</b><small>轻量端口转发管理</small></div></div><div style="display:flex;align-items:center;gap:13px"><span id="status" class="status offline"><i class="dot"></i><span>读取状态…</span></span><button id="logout" class="logout">退出</button></div></div></header>
-<main><div class="notice">客户端 → 中转服务器 → 目标服务器。保存后可先点「测试连通性」检查目标，再点「应用到 Realm」提交所有启用的规则。应用可能中断现有连接。</div><div class="layout"><section class="card"><div class="card-head"><h2 id="formTitle">添加转发规则</h2></div><div class="card-body"><form id="ruleForm"><label>规则名称<input name="name" maxlength="60" placeholder="例如：业务 TCP" required></label><div class="form-row"><label>传输协议<select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label><label>中转入口端口<input name="local_port" type="number" min="1" max="65535" placeholder="20001" required></label></div><label>目标地址<input name="remote_host" placeholder="目标 IP 或域名" required></label><label>目标服务端口<input name="remote_port" type="number" min="1" max="65535" placeholder="443" required></label><label class="check"><input name="enabled" type="checkbox" checked> 启用这条规则</label><div class="form-actions"><button type="submit" id="saveBtn">保存规则</button><button type="button" id="cancelEdit" class="secondary hidden">取消编辑</button></div></form></div></section>
-<section class="card"><div class="toolbar"><div><h2>转发规则</h2><p id="ruleCount">加载中…</p><div id="applyState" aria-live="polite"></div></div><div class="apply-actions"><button class="secondary" id="refreshBtn">刷新</button><button id="applyBtn">应用到 Realm</button><button class="secondary" id="forceBtn">强制重新应用</button></div></div><div id="warning" role="alert" class="feedback error hidden"></div><div id="feedback" role="status" class="feedback hidden"></div><div class="scroll"><table><thead><tr><th>规则与保存状态</th><th>中转入口</th><th>转发目标</th><th>操作</th></tr></thead><tbody id="ruleRows"></tbody></table><div id="empty" class="empty hidden">还没有转发规则<br><small>在左侧添加第一条 TCP 或 UDP 规则</small></div></div></section></div><p class="footer-note">测试只检查中转机到目标的 TCP 连接。请用实际客户端确认入口和业务收发。入口绑定在 0.0.0.0。首次使用前，请在 VPS 防火墙和云防火墙中只开放所需协议与端口。</p></main><div id="toast" class="toast hidden"></div>
+<main><div class="notice">客户端 → 中转服务器 → 目标服务器。保存后可测试 TCP 目标。点击「应用到 Realm」提交启用的规则后，即可检测实际流量。应用可能中断现有连接。</div><div class="layout"><section class="card"><div class="card-head"><h2 id="formTitle">添加转发规则</h2></div><div class="card-body"><form id="ruleForm"><label>规则名称<input name="name" maxlength="60" placeholder="例如：业务 TCP" required></label><div class="form-row"><label>传输协议<select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label><label>中转入口端口<input name="local_port" type="number" min="1" max="65535" placeholder="20001" required></label></div><label>目标地址<input name="remote_host" placeholder="目标 IP 或域名" required></label><label>目标服务端口<input name="remote_port" type="number" min="1" max="65535" placeholder="443" required></label><label class="check"><input name="enabled" type="checkbox" checked> 启用这条规则</label><div class="form-actions"><button type="submit" id="saveBtn">保存规则</button><button type="button" id="cancelEdit" class="secondary hidden">取消编辑</button></div></form></div></section>
+<section class="card"><div class="toolbar"><div><h2>转发规则</h2><p id="ruleCount">加载中…</p><div id="applyState" aria-live="polite"></div></div><div class="apply-actions"><button class="secondary" id="refreshBtn">刷新</button><button id="applyBtn">应用到 Realm</button><button class="secondary" id="forceBtn">强制重新应用</button></div></div><div id="warning" role="alert" class="feedback error hidden"></div><div id="feedback" role="status" class="feedback hidden"></div><div class="scroll"><table><thead><tr><th>规则与保存状态</th><th>中转入口</th><th>转发目标</th><th>操作</th></tr></thead><tbody id="ruleRows"></tbody></table><div id="empty" class="empty hidden">还没有转发规则<br><small>在左侧添加第一条 TCP 或 UDP 规则</small></div></div></section></div><p class="footer-note">实时检测持续 30 秒，请同时用客户端连接该入口并收发数据。入口绑定在 0.0.0.0。首次使用前，请在 VPS 防火墙和云防火墙中只开放所需协议与端口。</p></main><div id="toast" class="toast hidden"></div>
+<dialog id="flow" aria-labelledby="flowTitle">
+ <div class="flow-top"><h2 id="flowTitle">实时检测</h2><b id="flowTime"></b></div>
+ <div id="flowRoute"></div><progress id="flowProgress" value="0" max="30"></progress>
+ <div id="flowTips">请在 30 秒内用客户端连接该入口并收发数据。</div>
+ <div class="flow-grid"><span>数据方向</span><span>包数</span><span>本次累计</span><span>实时速度</span></div>
+ <div id="flowRows"></div>
+ <p id="flowSummary" role="status"></p><small id="flowNote"></small>
+ <div class="flow-actions"><button id="flowStop" class="secondary">停止检测</button><button id="flowClose">关闭</button></div>
+</dialog>
 <script>
 const csrf=__CSRF__;let rules=[];let editing=null;let toastTimer;const $=s=>document.querySelector(s);
 function showToast(message,error=false){const el=$('#toast');el.textContent=message;el.classList.toggle('error',error);el.classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.add('hidden'),3600)}
 async function api(path,options={}){const headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(options.headers||{})};const response=await fetch(path,{...options,headers});let data={};try{data=await response.json()}catch{}if(response.status===401){location.reload();throw new Error('登录已过期')}if(!response.ok)throw new Error(data.error||`请求失败 (${response.status})`);return data}
 function element(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+const directions=[['client_in','客户端 → 中转'],['target_out','中转 → 落地'],['target_in','落地 → 中转'],['client_out','中转 → 客户端']];
+const flow=$('#flow');let flowTimer,flowRun='',flowVersion=0;
+function sizeText(n){
+ let i=0;
+ while(n>=1024&&i<4){n/=1024;i++}
+ return Number(n.toFixed(i?1:0))+' '+['B','KiB','MiB','GiB','TiB'][i];
+}
+function explainFlow(data){
+ if(data.status==='error')return data.error;
+ if(data.status==='stopped')return '检测已停止，以上为停止前的统计。';
+ if(!data.counts)return '正在准备临时计数器…';
+ const [a,b,c,d]=directions.map(([k])=>data.counts[k].packets);
+ if(!a)return '尚未收到客户端数据。请确认客户端选中了这条规则，并检查入口协议、端口和防火墙。';
+ if(!b)return '入口已收到数据，尚未看到转发至落地机的流量。请检查 Realm 和目标地址。';
+ if(!c)return '已向落地机发包，尚未看到回包。请检查目标服务、协议、鉴权和网络路径。';
+ if(!d)return '已收到落地机回包，尚未看到发往客户端的数据。请检查 Realm 和客户端会话。';
+ return '四个方向均有流量。请在客户端确认业务是否正常。';
+}
+function drawFlow(data){
+ const active=['starting','running'].includes(data.status);
+ $('#flowTime').textContent=active?'剩余 '+(30-(data.elapsed||0))+' 秒':({done:'已完成',error:'检测失败',stopped:'已停止'}[data.status]||'');
+ $('#flowProgress').value=data.elapsed||0;
+ $('#flowStop').hidden=!active;
+ $('#flowRows').replaceChildren();
+ for(const [key,label] of directions){
+   const c=data.counts?.[key];
+   const row=element('div',undefined,'flow-grid'+(c?.packets?' live':''));
+   for(const value of [label,c?c.packets.toLocaleString():'—',c?sizeText(c.bytes):'—',c&&active?sizeText(c.bytes_per_second)+'/s':'—'])row.append(element('span',value));
+   $('#flowRows').append(row);
+ }
+ const summary=$('#flowSummary');
+ summary.textContent=explainFlow(data);
+ summary.className=data.status==='error'?'warn':data.counts&&directions.every(([k])=>data.counts[k].packets)&&!data.note?'good':active?'':'warn';
+ $('#flowNote').textContent=(data.note||'')+'按本次检测窗口统计，含协议头。仅记录包数和字节数。';
+ $('#flowTips').textContent=active?'现在请用实际客户端连接此入口并收发数据。':'统计已结束，未改变转发配置。';
+ return active;
+}
+async function measure(rule,button){
+ button.disabled=true;
+ const version=++flowVersion;
+ clearTimeout(flowTimer);
+ try{
+   const current=await api('/api/traffic');
+   const busy=['starting','running'].includes(current.status);
+   if(busy&&current.rule_id!==rule.id)throw new Error('另一条规则正在检测，请稍后再试');
+   const data=busy?current:await api('/api/rules/'+rule.id+'/traffic',{method:'POST',body:'{}'});
+   if(version!==flowVersion)return;
+   if(['protocol','local_port','remote_host','remote_port'].some(k=>data[k]!==rule[k]))throw new Error('规则已变更，请刷新列表');
+   flowRun=data.run;
+   $('#flowTitle').textContent=(data.preview?'模拟 · ':'')+rule.protocol.toUpperCase()+' 实时检测';
+   $('#flowRoute').textContent=rule.name+' · '+rule.local_port+' → '+(rule.remote_host.includes(':')?'['+rule.remote_host+']':rule.remote_host)+':'+rule.remote_port;
+   drawFlow(data);
+   flow.showModal();
+   async function poll(){
+     try{
+       const next=await api('/api/traffic');
+       if(version!==flowVersion||!flow.open)return;
+       if(next.run!==flowRun)throw new Error('该检测已结束，其他检测已开始');
+       if(drawFlow(next))flowTimer=setTimeout(poll,900);
+     }catch(e){if(version===flowVersion)drawFlow({status:'error',error:e.message})}
+   }
+   flowTimer=setTimeout(poll,350);
+ }catch(e){showToast(e.message,true)}finally{button.disabled=false}
+}
+$('#flowStop').onclick=async()=>{
+ const version=flowVersion;
+ try{
+   const data=await api('/api/traffic/'+flowRun+'/stop',{method:'POST',body:'{}'});
+   if(version===flowVersion&&data.run===flowRun){flowVersion++;clearTimeout(flowTimer);drawFlow(data)}
+ }catch(e){$('#flowSummary').textContent=e.message}
+};
+$('#flowClose').onclick=()=>flow.close();
+flow.onclose=()=>{flowVersion++;clearTimeout(flowTimer)};
 async function checkTarget(rule,button,result){
  button.disabled=true;
  button.textContent='测试中…';
@@ -611,7 +784,7 @@ async function checkTarget(rule,button,result){
    if(['protocol','remote_host','remote_port'].some(k=>data[k]!==rule[k]))throw new Error('目标已变更，请刷新后再试');
    const labels={connected:'TCP 已连通',refused:'TCP 连接被拒绝',timeout:'TCP 测试超时',
      dns_error:'域名解析失败',unreachable:'网络或主机不可达',unsupported:'仅支持公网单播地址',
-     mixed:'IPv4 和 IPv6 均未连通',failed:'无法建立 TCP 连接',udp:'UDP 需用实际客户端收发数据确认，未发送测试包'};
+     mixed:'IPv4 和 IPv6 均未连通',failed:'无法建立 TCP 连接',udp:'请选择 UDP 实时检测并使用客户端收发数据'};
    const note=['udp','unsupported'].includes(data.status);
    result.dataset.kind=note?'':data.status==='connected'?'ok':'error';
    const duration=Number.isFinite(data.elapsed_ms)?' · '+data.elapsed_ms+' ms':'';
@@ -653,7 +826,7 @@ function render(){
    target.append(element('code',host+':'+rule.remote_port),result);
    const actions=element('div',undefined,'actions');
    const test=element('button','测试连通性','check-target');
-   test.title='从中转机测试已保存的目标，UDP 需用实际客户端验证';
+   test.title='从中转机测试已保存的 TCP 目标';
    test.addEventListener('click',()=>checkTarget(rule,test,result));
    const pair=element('div');
    const edit=element('button','编辑','secondary');
@@ -661,7 +834,11 @@ function render(){
    const del=element('button','删除','danger');
    del.addEventListener('click',()=>removeRule(rule));
    pair.append(edit,del);
-   actions.append(test,pair);
+   const meter=element('button',rule.protocol==='udp'?'UDP 实时检测':'实时流量','measure check-target');
+   meter.title='观察 30 秒实际流量，不发送测试包';
+   meter.addEventListener('click',()=>measure(rule,meter));
+   if(rule.protocol==='tcp')actions.append(test);
+   actions.append(meter,pair);
    cell().append(actions);
    body.append(tr);
  }
@@ -831,6 +1008,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._page(PAGE.replace("__CSRF__", json.dumps(csrf)))
             return
+        if path == "/api/traffic":
+            if not self._session():
+                self._unauthorized()
+                return
+            self._json(self.app.traffic.snapshot())
+            return
         if path == "/api/status":
             if not self._session():
                 self._unauthorized()
@@ -891,11 +1074,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "会话无效或已过期"}, 403)
             return
         try:
-            if match := re.fullmatch(r"/api/rules/([1-9][0-9]{0,18})/check", path):
+            if match := re.fullmatch(r"/api/traffic/([0-9a-f]{20})/stop", path):
+                self._json(self.app.traffic.stop(match[1]))
+                return
+            if match := re.fullmatch(r"/api/rules/([1-9][0-9]{0,18})/(check|traffic)", path):
                 rule_id = int(match[1])
                 if rule_id > 2**63 - 1 or self._body() != {} or urlparse(self.path).query:
                     raise ValueError("请只选择一条已保存的规则")
                 try:
+                    if match[2] == "traffic":
+                        self._json(self.app.start_traffic(rule_id), 202)
+                        return
                     result = self.app.check_target(rule_id)
                 except KeyError:
                     self._json({"error": "找不到这条规则，请刷新列表"}, 404)

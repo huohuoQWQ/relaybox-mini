@@ -91,7 +91,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_default_port_and_old_unit_migration(self):
         mgr = self.install()
-        for path in (mgr.manifest, mgr.env, mgr.command, mgr.app / "manage.py"):
+        for path in (mgr.manifest, mgr.env, mgr.command, mgr.app / "manage.py", mgr.app / "traffic.py"):
             path.unlink()
         self.assertEqual(mgr.port(), 8765)
         panel = mgr.units / m.PANEL
@@ -245,7 +245,7 @@ class MaintenanceTests(unittest.TestCase):
         with patch("builtins.input", side_effect=["invalid", "3", "5", "7", "6", "8", "9", "0"]), \
                 patch.object(m.subprocess, "run") as logs:
             mgr.menu()
-        self.assertIn("请输入 0 至 12", self.output.getvalue())
+        self.assertIn("请输入 0 至 13", self.output.getvalue())
         self.assertEqual(self.calls, [(op, m.PANEL) for op in ("stop", "start", "restart")])
         self.assertIn("journalctl", logs.call_args.args[0])
         self.assertEqual(self.password.call_count, 2)
@@ -275,6 +275,67 @@ class MaintenanceTests(unittest.TestCase):
                 mgr.change_port()
         self.assertEqual(mgr.port(), self.port)
         self.assertFalse(self.calls)
+
+    def test_upgrade_from_manifest_without_traffic_worker(self):
+        mgr = self.install()
+        previous = m.json.loads(mgr.manifest.read_bytes())
+        previous.pop('traffic.py')
+        mgr.manifest.write_text(m.json.dumps(previous))
+        with self.assertRaises(RuntimeError):
+            mgr.layout()
+        (mgr.app/'traffic.py').unlink()
+        mgr.install(upgrade=True)
+        self.assertEqual(mgr.layout(), 'installed')
+        self.assertIn('traffic.py', m.json.loads(mgr.manifest.read_bytes()))
+
+    def proxy_fixture(self):
+        mgr = self.install()
+        site = mgr.etc.parent/'caddy/Caddyfile'
+        drop = mgr.units/(m.PANEL+'.d')/'https.conf'
+        env = mgr.units/'caddy.service.d/relaybox.conf'
+        for path in (site,drop,env):
+            path.parent.mkdir()
+        site.write_bytes(m.caddy_site(['old.example.org']))
+        drop.write_bytes(b'[Service]\nEnvironment=RELAYBOX_HTTPS_HOST=old.example.org\n')
+        env.write_bytes(b'[Service]\nEnvironmentFile=/etc/relaybox/panel.env\n')
+        self.state['caddy.service'] = ['active','enabled']
+        self.enterContext(patch.object(m.socket, 'getaddrinfo', return_value=[True]))
+        self.stage = self.enterContext(patch.object(m.subprocess, 'run'))
+        self.https = self.enterContext(patch.object(m, 'wait_https'))
+        self.reload = self.enterContext(patch.object(m, 'systemctl'))
+        return site,drop
+
+    def test_stage_both_domains_then_confirm(self):
+        site, drop = self.proxy_fixture()
+        with patch('builtins.input', side_effect=['next.example.org','y']):
+            self.manager.operate('13')
+        self.assertIn(b'old.example.org, next.example.org', self.stage.call_args.kwargs['input'])
+        self.assertEqual(site.read_bytes(), m.caddy_site(['next.example.org']))
+        self.assertIn(b'HOST=next.example.org', drop.read_bytes())
+        self.assertEqual(self.https.call_count, 2)
+        self.reload.assert_called_with('reload', 'caddy.service')
+
+    def test_domain_cancel_and_final_health_failure_restore_original(self):
+        site, drop = self.proxy_fixture()
+        initial = (site.read_bytes(),drop.read_bytes())
+        with patch('builtins.input', side_effect=['new.example.org','n']):
+            self.manager.change_domain()
+        self.assertEqual(initial, (site.read_bytes(),drop.read_bytes()))
+        self.https.side_effect = [None,RuntimeError('invalid certificate')]
+        with patch('builtins.input', side_effect=['new.example.org','y']), self.assertRaisesRegex(RuntimeError, 'invalid'):
+            self.manager.change_domain()
+        self.assertEqual(initial, (site.read_bytes(),drop.read_bytes()))
+        self.reload.assert_called_with('reload','caddy.service')
+
+    def test_no_custom_site_overwrite_or_unsafe_domain(self):
+        site, drop = self.proxy_fixture()
+        for value in ('127.0.0.1', 'localhost', 'https://site.example.org', 'host:443', '*.example.org', 'a.b;cmd'):
+            with self.assertRaises(ValueError):
+                m.panel_domain(value)
+        site.write_bytes(site.read_bytes()+b'other.example.com {\n file_server\n}\n')
+        with self.assertRaisesRegex(RuntimeError, '多站点'):
+            self.manager.change_domain()
+        self.stage.assert_not_called()
 
     def test_local_http_health_on_selected_port(self):
         import threading

@@ -36,7 +36,7 @@ bootstrap() {
     tar -xzf "$tmp_dir/source.tar.gz" -C "$tmp_dir" --no-same-owner
     source_dir="$tmp_dir/relaybox-mini-main"
   fi
-  for file in manage.py relaybox.py relaybox-panel.service relaybox-realm.service; do
+  for file in manage.py relaybox.py traffic.py relaybox-panel.service relaybox-realm.service; do
     [[ -f "$source_dir/$file" ]] || { echo "安装包缺少 $file。" >&2; return 1; }
   done
   # The shell can be reading its program from stdin. Keep all prompts on the VPS terminal.

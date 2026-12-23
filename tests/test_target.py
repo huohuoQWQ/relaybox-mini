@@ -127,6 +127,7 @@ class TargetChecks(unittest.TestCase):
 
         with patch('relaybox.tcp_check', return_value='timeout') as check:
             self.assertEqual(post()[0], 403)
+            self.assertEqual(post(f'/api/rules/{self.key}/traffic')[0], 403)
             with closing(http.client.HTTPConnection(*server.server_address, timeout=5)) as client:
                 client.request('POST', '/login', urlencode({'password': password}),
                                {'Content-Type': 'application/x-www-form-urlencoded'})
@@ -139,6 +140,11 @@ class TargetChecks(unittest.TestCase):
             self.assertIn('测试连通性', page)
             self.assertEqual(post()[0], 403)
             headers['X-CSRF-Token'] = json.loads(re.search(r'const csrf=("[^"]+")', page)[1])
+            monitor_url = f'/api/rules/{self.key}/traffic'
+            with patch.object(self.app, 'start_traffic', return_value={'status': 'starting'}) as start:
+                self.assertEqual(post(monitor_url, b'{"local_port":999}')[0], 400)
+                self.assertEqual(post(monitor_url)[0], 202)
+                start.assert_called_once_with(self.key)
             self.assertEqual(post('/api/rules/999/check')[0], 404)
             self.assertEqual(post('/api/rules/9999999999999999999/check')[0], 400)
             self.assertEqual(post(url+'?port=80')[0], 400)

@@ -5,13 +5,46 @@
 .card{min-width:0}.top{flex-wrap:wrap;gap:8px}@media(min-width:851px){.layout{grid-template-columns:350px minmax(0,1fr)}}
 .scroll{container-type:inline-size}table{min-width:0;table-layout:fixed}td,th{padding:14px 10px;overflow-wrap:anywhere}td:first-child,th:first-child{padding-left:18px;width:23%}th:nth-child(2){width:18%}th:last-child{width:118px}.rule-info,.endpoint,.actions{display:flex;flex-direction:column;align-items:flex-start;gap:6px}.actions{align-items:stretch}.actions div{display:flex;gap:6px}.actions div button{flex:1}.actions .check-target{background:#e5f6f3;color:#086458;white-space:nowrap}.result{font-size:12px;line-height:1.55;color:#495c76;overflow-wrap:anywhere}.result[data-kind=ok]{color:#167343}.result[data-kind=error]{color:#a72c31}.result:not(:empty){margin-top:6px}.result small{display:block;font-size:11px;color:#576a82}.endpoint code{overflow-wrap:anywhere}.offline{color:#596574}th{color:#55647a}
 @container (max-width:560px){table,tbody,td{display:block}thead{display:none}tr{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px;border-bottom:1px solid var(--line)}td,td:first-child{padding:0;width:auto;border:0}.rule-info,.endpoint,.actions{flex-direction:row;align-items:center;flex-wrap:wrap}.rule-info{justify-content:space-between}.rule-info strong{min-width:0}.endpoint:before,td.target:before{content:attr(data-label);font-size:12px;color:#526681;margin-right:6px}.actions{margin-top:2px;gap:8px}.actions div{gap:8px}.actions button{padding:9px 14px;font-size:13px}.actions .check-target{margin-right:auto}}
+#flow{border:1px solid var(--line);border-radius:18px;width:min(94vw,590px);padding:22px;color:var(--ink);box-shadow:0 24px 70px #10244126}#flow::backdrop{background:#10244166}.flow-top,.flow-actions{display:flex;gap:12px;align-items:center;justify-content:space-between}.flow-top h2{margin:0;font-size:18px}.flow-top b{font-size:14px;color:#086458}#flowRoute,#flowNote{display:block;color:#536781;overflow-wrap:anywhere;font-size:13px;margin-top:6px}#flowProgress{width:100%;height:10px;accent-color:#087f73;margin:12px 0}#flowTips{font-size:14px;margin:0 0 13px}.flow-grid{display:grid;grid-template-columns:1.75fr .8fr 1.15fr 1.25fr;gap:5px;align-items:center;text-align:right;color:#536781;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums;padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.flow-grid>:first-child{text-align:left}#flowRows .flow-grid{color:var(--ink)}#flowRows .flow-grid.live span:nth-child(2){color:#06765d;font-weight:700}#flowSummary{color:#30508d;background:#edf4ff;border-radius:10px;padding:11px 13px;margin:16px 0 8px;font-size:14px}#flowSummary.good{color:#086458;background:#e5f6f3}#flowSummary.warn{color:#84400a;background:#fff4df}.flow-actions{justify-content:flex-end;margin-top:18px}.flow-actions button{font-size:14px}#flowStop[hidden]{display:none}.actions .measure{white-space:nowrap}.actions .measure:only-of-type{min-height:34px}
+@media(max-width:480px){#flow{padding:15px 12px}.flow-grid{font-size:12px;grid-template-columns:1.65fr .65fr 1.08fr 1.18fr;gap:3px}.flow-top h2{font-size:16px}.flow-actions button{padding:8px 12px}}
 </style></head><body><header><div class="top"><div class="brand"><div class="mark">R</div><div><b>RelayBox Mini</b><small>轻量端口转发管理</small></div></div><div style="display:flex;align-items:center;gap:13px"><span id="status" class="status offline"><i class="dot"></i><span>读取状态…</span></span><button id="logout" class="logout">重置预览</button></div></div></header>
 <main><div class="notice">演示预览 · 以下为虚构示例数据。你可以试用界面，所有操作只保存在当前页面内存，不会连接或修改 VPS。</div><div class="layout"><section class="card"><div class="card-head"><h2 id="formTitle">添加转发规则</h2></div><div class="card-body"><form id="ruleForm"><label>规则名称<input name="name" maxlength="60" placeholder="例如：业务 TCP" required></label><div class="form-row"><label>传输协议<select name="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option></select></label><label>中转入口端口<input name="local_port" type="number" min="1" max="65535" placeholder="20001" required></label></div><label>目标地址<input name="remote_host" placeholder="目标 IP 或域名" required></label><label>目标服务端口<input name="remote_port" type="number" min="1" max="65535" placeholder="443" required></label><label class="check"><input name="enabled" type="checkbox" checked> 启用这条规则</label><div class="form-actions"><button type="submit" id="saveBtn">保存规则</button><button type="button" id="cancelEdit" class="secondary hidden">取消编辑</button></div></form></div></section>
 <section class="card"><div class="toolbar"><div><h2>转发规则</h2><p id="ruleCount">加载中…</p></div><button id="applyBtn">模拟应用</button></div><div class="scroll"><table><thead><tr><th>规则与保存状态</th><th>中转入口</th><th>转发目标</th><th>操作</th></tr></thead><tbody id="ruleRows"></tbody></table><div id="empty" class="empty hidden">还没有转发规则<br><small>在左侧添加第一条 TCP 或 UDP 规则</small></div></div></section></div><p class="footer-note">预览模式 · 保存、编辑、删除和模拟应用只影响当前浏览器页面，刷新后恢复示例数据。</p></main><div id="toast" class="toast hidden"></div>
+<dialog id="flow" aria-labelledby="flowTitle">
+ <div class="flow-top"><h2 id="flowTitle">实时检测</h2><b id="flowTime"></b></div>
+ <div id="flowRoute"></div><progress id="flowProgress" value="0" max="30"></progress>
+ <div id="flowTips">请在 30 秒内用客户端连接该入口并收发数据。</div>
+ <div class="flow-grid"><span>数据方向</span><span>包数</span><span>本次累计</span><span>实时速度</span></div>
+ <div id="flowRows"></div>
+ <p id="flowSummary" role="status"></p><small id="flowNote"></small>
+ <div class="flow-actions"><button id="flowStop" class="secondary">停止检测</button><button id="flowClose">关闭</button></div>
+</dialog>
 <script>
 const csrf="preview-only";let rules=[];let editing=null;let toastTimer;const $=s=>document.querySelector(s);
 function showToast(message,error=false){const el=$('#toast');el.textContent=message;el.classList.toggle('error',error);el.classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.add('hidden'),3600)}
+let demoFlow={status:'idle'};
+function previewTraffic(path){
+ const start=path.match(/^\/api\/rules\/(\d+)\/traffic$/);
+ if(start){
+   const rule=demoRules.find(r=>r.id===Number(start[1]));
+   if(!rule?.enabled)throw new Error('请先启用示例规则');
+   demoFlow={...rule,rule_id:rule.id,run:String(Date.now()),status:'running',preview:true,start:Date.now(),duration:30};
+ }
+ if(path.endsWith('/stop'))demoFlow.status='stopped';
+ if(demoFlow.status==='running'){
+   const tick=Math.min(30,Math.floor((Date.now()-demoFlow.start)/1000));
+   demoFlow.elapsed=tick;
+   demoFlow.counts={};
+   directions.forEach(([key],i)=>{
+     const packets=Math.max(0,tick-(i>=2?1:0))*(i<2?43:81);
+     demoFlow.counts[key]={packets,bytes:packets*845,bytes_per_second:packets?(i<2?43:81)*845:0};
+   });
+   if(tick===30)demoFlow.status='done';
+ }
+ return demoFlow;
+}
 async function api(path,options={}){
+ if(path.includes('/traffic'))return previewTraffic(path);
  const check=path.match(/^\/api\/rules\/(\d+)\/check$/);
  if(check){
    const rule=demoRules.find(r=>r.id===Number(check[1]));
@@ -21,6 +54,79 @@ async function api(path,options={}){
  const method=(options.method||'GET').toUpperCase();if(path==='/api/status')return{service:'preview',rules:demoRules.map(r=>({...r})),active_rules:demoRules.filter(r=>r.enabled).length};if(path==='/api/rules'&&method==='POST'){const body=JSON.parse(options.body);demoRules.push({id:nextDemoId++,...body});return{id:nextDemoId-1}}const match=path.match(/^\/api\/rules\/(\d+)$/);if(match&&method==='PUT'){const i=demoRules.findIndex(r=>r.id===Number(match[1]));if(i<0)throw new Error('示例规则不存在');demoRules[i]={id:Number(match[1]),...JSON.parse(options.body)};return{ok:true}}if(match&&method==='DELETE'){demoRules=demoRules.filter(r=>r.id!==Number(match[1]));return{ok:true}}if(path==='/api/apply')return{service:'preview',active_rules:demoRules.filter(r=>r.enabled).length};if(path==='/logout')return{ok:true};throw new Error('预览模式不支持此操作')}
 let demoRules=[{id:1,name:'业务 TCP（示例）',protocol:'tcp',local_port:20001,remote_host:'198.51.100.20',remote_port:443,enabled:true},{id:2,name:'业务 UDP（示例）',protocol:'udp',local_port:20002,remote_host:'203.0.113.20',remote_port:8443,enabled:true}];let nextDemoId=3;
 function element(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+const directions=[['client_in','客户端 → 中转'],['target_out','中转 → 落地'],['target_in','落地 → 中转'],['client_out','中转 → 客户端']];
+const flow=$('#flow');let flowTimer,flowRun='',flowVersion=0;
+function sizeText(n){
+ let i=0;
+ while(n>=1024&&i<4){n/=1024;i++}
+ return Number(n.toFixed(i?1:0))+' '+['B','KiB','MiB','GiB','TiB'][i];
+}
+function explainFlow(data){
+ if(data.status==='error')return data.error;
+ if(data.status==='stopped')return '检测已停止，以上为停止前的统计。';
+ if(!data.counts)return '正在准备临时计数器…';
+ const [a,b,c,d]=directions.map(([k])=>data.counts[k].packets);
+ if(!a)return '尚未收到客户端数据。请确认客户端选中了这条规则，并检查入口协议、端口和防火墙。';
+ if(!b)return '入口已收到数据，尚未看到转发至落地机的流量。请检查 Realm 和目标地址。';
+ if(!c)return '已向落地机发包，尚未看到回包。请检查目标服务、协议、鉴权和网络路径。';
+ if(!d)return '已收到落地机回包，尚未看到发往客户端的数据。请检查 Realm 和客户端会话。';
+ return '四个方向均有流量。请在客户端确认业务是否正常。';
+}
+function drawFlow(data){
+ const active=['starting','running'].includes(data.status);
+ $('#flowTime').textContent=active?'剩余 '+(30-(data.elapsed||0))+' 秒':({done:'已完成',error:'检测失败',stopped:'已停止'}[data.status]||'');
+ $('#flowProgress').value=data.elapsed||0;
+ $('#flowStop').hidden=!active;
+ $('#flowRows').replaceChildren();
+ for(const [key,label] of directions){
+   const c=data.counts?.[key];
+   const row=element('div',undefined,'flow-grid'+(c?.packets?' live':''));
+   for(const value of [label,c?c.packets.toLocaleString():'—',c?sizeText(c.bytes):'—',c&&active?sizeText(c.bytes_per_second)+'/s':'—'])row.append(element('span',value));
+   $('#flowRows').append(row);
+ }
+ const summary=$('#flowSummary');
+ summary.textContent=explainFlow(data);
+ summary.className=data.status==='error'?'warn':data.counts&&directions.every(([k])=>data.counts[k].packets)&&!data.note?'good':active?'':'warn';
+ $('#flowNote').textContent=(data.note||'')+'按本次检测窗口统计，含协议头。仅记录包数和字节数。';
+ $('#flowTips').textContent=active?'现在请用实际客户端连接此入口并收发数据。':'统计已结束，未改变转发配置。';
+ return active;
+}
+async function measure(rule,button){
+ button.disabled=true;
+ const version=++flowVersion;
+ clearTimeout(flowTimer);
+ try{
+   const current=await api('/api/traffic');
+   const busy=['starting','running'].includes(current.status);
+   if(busy&&current.rule_id!==rule.id)throw new Error('另一条规则正在检测，请稍后再试');
+   const data=busy?current:await api('/api/rules/'+rule.id+'/traffic',{method:'POST',body:'{}'});
+   if(version!==flowVersion)return;
+   if(['protocol','local_port','remote_host','remote_port'].some(k=>data[k]!==rule[k]))throw new Error('规则已变更，请刷新列表');
+   flowRun=data.run;
+   $('#flowTitle').textContent=(data.preview?'模拟 · ':'')+rule.protocol.toUpperCase()+' 实时检测';
+   $('#flowRoute').textContent=rule.name+' · '+rule.local_port+' → '+(rule.remote_host.includes(':')?'['+rule.remote_host+']':rule.remote_host)+':'+rule.remote_port;
+   drawFlow(data);
+   flow.showModal();
+   async function poll(){
+     try{
+       const next=await api('/api/traffic');
+       if(version!==flowVersion||!flow.open)return;
+       if(next.run!==flowRun)throw new Error('该检测已结束，其他检测已开始');
+       if(drawFlow(next))flowTimer=setTimeout(poll,900);
+     }catch(e){if(version===flowVersion)drawFlow({status:'error',error:e.message})}
+   }
+   flowTimer=setTimeout(poll,350);
+ }catch(e){showToast(e.message,true)}finally{button.disabled=false}
+}
+$('#flowStop').onclick=async()=>{
+ const version=flowVersion;
+ try{
+   const data=await api('/api/traffic/'+flowRun+'/stop',{method:'POST',body:'{}'});
+   if(version===flowVersion&&data.run===flowRun){flowVersion++;clearTimeout(flowTimer);drawFlow(data)}
+ }catch(e){$('#flowSummary').textContent=e.message}
+};
+$('#flowClose').onclick=()=>flow.close();
+flow.onclose=()=>{flowVersion++;clearTimeout(flowTimer)};
 async function checkTarget(rule,button,result){
  button.disabled=true;
  button.textContent='测试中…';
@@ -33,7 +139,7 @@ async function checkTarget(rule,button,result){
    if(['protocol','remote_host','remote_port'].some(k=>data[k]!==rule[k]))throw new Error('目标已变更，请刷新后再试');
    const labels={connected:'TCP 已连通',refused:'TCP 连接被拒绝',timeout:'TCP 测试超时',
      dns_error:'域名解析失败',unreachable:'网络或主机不可达',unsupported:'仅支持公网单播地址',
-     mixed:'IPv4 和 IPv6 均未连通',failed:'无法建立 TCP 连接',udp:'UDP 需用实际客户端收发数据确认，未发送测试包'};
+     mixed:'IPv4 和 IPv6 均未连通',failed:'无法建立 TCP 连接',udp:'请选择 UDP 实时检测并使用客户端收发数据'};
    const note=['udp','unsupported'].includes(data.status);
    result.dataset.kind=note?'':data.status==='connected'?'ok':'error';
    const duration=Number.isFinite(data.elapsed_ms)?' · '+data.elapsed_ms+' ms':'';
@@ -75,7 +181,7 @@ function render(){
    target.append(element('code',host+':'+rule.remote_port),result);
    const actions=element('div',undefined,'actions');
    const test=element('button','测试连通性','check-target');
-   test.title='从中转机测试已保存的目标，UDP 需用实际客户端验证';
+   test.title='从中转机测试已保存的 TCP 目标';
    test.addEventListener('click',()=>checkTarget(rule,test,result));
    const pair=element('div');
    const edit=element('button','编辑','secondary');
@@ -83,7 +189,11 @@ function render(){
    const del=element('button','删除','danger');
    del.addEventListener('click',()=>removeRule(rule));
    pair.append(edit,del);
-   actions.append(test,pair);
+   const meter=element('button',rule.protocol==='udp'?'UDP 实时检测':'实时流量','measure check-target');
+   meter.title='观察 30 秒实际流量，不发送测试包';
+   meter.addEventListener('click',()=>measure(rule,meter));
+   if(rule.protocol==='tcp')actions.append(test);
+   actions.append(meter,pair);
    cell().append(actions);
    body.append(tr);
  }

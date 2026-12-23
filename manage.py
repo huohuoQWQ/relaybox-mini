@@ -145,6 +145,31 @@ def address(port):
     print("HTTP 仅适用于可信网络。公网登录请配置 HTTPS，并限制原端口访问。")
 
 
+def panel_domain(value):
+    domain = relaybox.validate_host(value)
+    if not re.fullmatch(r'[a-z0-9.-]+\.[a-z][a-z0-9-]*', domain) or len(domain.split('.')[-1]) < 2:
+        raise ValueError('请输入完整的面板域名，不含协议、路径或端口。')
+    return domain
+
+
+def caddy_site(names):
+    return (', '.join(names) + ' {\n\treverse_proxy 127.0.0.1:{$RELAYBOX_PORT}\n}\n').encode('ascii')
+
+
+def wait_https(domain, timeout=90):
+    # Verify the local origin's certificate with the new SNI, including when DNS uses a proxy.
+    deadline = time.monotonic() + timeout
+    while True:
+        proc = subprocess.run(['curl', '-q', '--noproxy', '*', '-fsS', '--max-time', '4',
+                               '--resolve', f'{domain}:443:127.0.0.1', f'https://{domain}/health'],
+                              capture_output=True, timeout=6)
+        if proc.returncode == 0 and proc.stdout.strip() == b'{"ok": true}':
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError('新域名证书或 HTTPS 健康检查未通过，请检查 DNS、80/443 端口和 Caddy 日志。')
+        time.sleep(2)
+
+
 def require_tty():
     if not sys.stdin.isatty():
         raise RuntimeError("需要交互式终端，请登录 VPS 后执行。")
@@ -177,7 +202,7 @@ class Manager:
         self.command = self.bin / "relaybox"
         self.manifest = self.app / "installed.json"
         self.programs = [self.app / "relaybox.py", self.app / "manage.py", self.units / PANEL,
-                         self.units / REALM, self.command, self.realm]
+                         self.units / REALM, self.command, self.realm, self.app / "traffic.py"]
         self.settings = [self.env, self.auth, self.config, self.db]
         self.journals = [self.data / ("rules.db" + suffix) for suffix in ("-wal", "-shm", "-journal")]
 
@@ -193,6 +218,9 @@ class Manager:
             if not isinstance(expected, dict):
                 raise RuntimeError(f"安装清单损坏，请先核对 {self.manifest}。")
             for path in self.programs:
+                # The first releases have no traffic worker. Never adopt an unknown file.
+                if path.name == "traffic.py" and path.name not in expected and not path.exists():
+                    continue
                 if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != expected.get(path.name):
                     raise RuntimeError(f"程序文件缺失或已被替换，请核对 {path}，未覆盖或删除。")
             return "installed"
@@ -212,6 +240,7 @@ class Manager:
             return "new"
         # Old releases predate the manifest. Only migrate the known unit layout.
         if (not self.command.exists() and not (self.app / "manage.py").exists()
+                and not (self.app / "traffic.py").exists()
                 and (self.app / "relaybox.py").is_file() and self.realm.is_file()
                 and (self.units / PANEL).is_file() and (self.units / REALM).is_file()
                 and "ExecStart=/usr/bin/python3 /opt/relaybox-mini/relaybox.py" in self.unit_lines(PANEL)
@@ -386,6 +415,70 @@ class Manager:
             print("面板已恢复停止状态，选择 6 启动。")
         address(port)
 
+    def change_domain(self):
+        site = self.etc.parent / 'caddy/Caddyfile'
+        drop = self.units / (PANEL + '.d') / 'https.conf'
+        port_env = self.units / 'caddy.service.d/relaybox.conf'
+        for path in (site, drop, port_env):
+            if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+                raise RuntimeError('仅支持说明书中的独立 Caddy 面板配置，请先核对 HTTPS 设置。')
+        before, settings = site.read_bytes(), drop.read_bytes()
+        prefix = 'Environment=RELAYBOX_HTTPS_HOST='
+        hosts = [line[len(prefix):] for line in settings.decode().splitlines() if line.startswith(prefix)]
+        if len(hosts) != 1 or port_env.read_text().split() != ['[Service]', 'EnvironmentFile=/etc/relaybox/panel.env']:
+            raise RuntimeError('无法识别面板域名或 Caddy 端口设置，未修改。')
+        old = panel_domain(hosts[0])
+        if (old != hosts[0] or before.split() != caddy_site([old]).split()
+                or len(before.strip().splitlines()) != 3):
+            raise RuntimeError('检测到多站点或自定义 Caddyfile，请手动更新对应站点，未覆盖。')
+        print(f'当前面板 https://{old}/  请先将新域名解析到本机，保留旧域名解析。')
+        value = input('新域名（仅填写域名，回车取消） ').strip()
+        if not value:
+            return
+        new = panel_domain(value)
+        if new == old:
+            print('域名未变更。')
+            return
+        if not socket.getaddrinfo(new, 443, type=socket.SOCK_STREAM):
+            raise RuntimeError('新域名尚未解析。')
+        port = self.port()
+        wait_healthy(port)
+        if service_state('caddy.service')[0] != 'active':
+            raise RuntimeError('请先确认 Caddy 正在运行。')
+        print(f'正在同时启用新旧域名，等待 https://{new}/ 的证书和健康检查。')
+        changed = []
+        committed = False
+        try:
+            # Stage both names in memory. Keep the original files until the new URL is verified.
+            subprocess.run(['caddy', 'reload', '--config', '/dev/stdin', '--adapter', 'caddyfile'],
+                           input=caddy_site([old, new]), timeout=25, check=True,
+                           env={**os.environ, 'RELAYBOX_PORT': str(port)})
+            wait_https(new)
+            print(f'请用浏览器打开 https://{new}/ 确认登录页。切换后旧域名将停止提供面板。')
+            if input('新地址可以打开并切换？[y/N] ').strip().lower() not in ('y', 'yes'):
+                print('已取消切换。')
+                return
+            if site.read_bytes() != before or drop.read_bytes() != settings:
+                raise RuntimeError('期间配置已被其他程序修改，未覆盖。')
+            for path, original, data in [(site, before, caddy_site([new])),
+                                         (drop, settings, settings.replace((prefix+old).encode(), (prefix+new).encode()))]:
+                mode = path.stat().st_mode & 0o777
+                atomic_write(path, data, mode)
+                changed.append((path, original, mode))
+            systemctl('daemon-reload')
+            systemctl('reload', 'caddy.service')
+            wait_https(new, timeout=12)
+            committed = True
+        finally:
+            if not committed:
+                for path, original, mode in reversed(changed):
+                    atomic_write(path, original, mode)
+                if changed:
+                    systemctl('daemon-reload')
+                systemctl('reload', 'caddy.service')
+                print('已重新加载原有站点，请核对原面板地址。')
+        print(f'面板地址已更新为 https://{new}/  请用原密码登录。转发规则保持不变。')
+
     def backup(self):
         active = service_state(PANEL)[0] == "active"
         if not self.auth.exists() or not self.db.exists() or not self.env.exists():
@@ -434,7 +527,7 @@ class Manager:
             if service_state(unit) != ("inactive", "disabled"):
                 raise RuntimeError(f"{unit} 未完全停止并禁用，保留文件供检查。")
         for path in self.programs + [self.manifest]:
-            path.unlink()
+            path.unlink(missing_ok=path.name == "traffic.py")
         if purge:
             for path in self.settings + self.journals:
                 path.unlink(missing_ok=True)
@@ -483,6 +576,8 @@ class Manager:
                 self.status()
             elif choice == "9":
                 subprocess.run(["journalctl", "-u", PANEL, "-u", REALM, "-n", "100", "--no-pager"], check=True)
+            elif choice == "13":
+                self.change_domain()
             elif choice == "10":
                 self.backup()
             elif choice in ("11", "12"):
@@ -500,12 +595,12 @@ class Manager:
  7  停止面板               8  重启面板
  9  查看最近日志          10  备份配置和规则
 11  卸载并保留数据        12  彻底卸载并清除数据
- 0  退出""")
+13  更换 HTTPS 面板域名     0  退出""")
             choice = input("输入编号并回车 ").strip()
             if choice == "0":
                 return
-            if choice not in {str(i) for i in range(1, 13)}:
-                print("请输入 0 至 12 的编号。")
+            if choice not in {str(i) for i in range(1, 14)}:
+                print("请输入 0 至 13 的编号。")
                 continue
             try:
                 if self.operate(choice):
