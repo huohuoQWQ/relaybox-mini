@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import time
 import tomllib
+import shutil
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -154,6 +155,19 @@ def panel_domain(value):
 
 def caddy_site(names):
     return (', '.join(names) + ' {\n\treverse_proxy 127.0.0.1:{$RELAYBOX_PORT}\n}\n').encode('ascii')
+
+
+def caddy_panel_drop(domain):
+    return ("[Unit]\nAfter=caddy.service\n\n[Service]\n"
+            "Environment=RELAYBOX_HOST=127.0.0.1\n"
+            "Environment=RELAYBOX_COOKIE_SECURE=1\n"
+            "Environment=RELAYBOX_TRUST_PROXY=1\n"
+            f"Environment=RELAYBOX_HTTPS_HOST={domain}\n"
+            "ExecStartPost=-/usr/bin/systemctl --no-block reload caddy.service\n").encode('ascii')
+
+
+def caddy_env_drop():
+    return b'[Service]\nEnvironmentFile=/etc/relaybox/panel.env\n'
 
 
 def wait_https(domain, timeout=90):
@@ -419,6 +433,13 @@ class Manager:
         site = self.etc.parent / 'caddy/Caddyfile'
         drop = self.units / (PANEL + '.d') / 'https.conf'
         port_env = self.units / 'caddy.service.d/relaybox.conf'
+        present = [path.exists() for path in (site, drop, port_env)]
+        if not any(present):
+            return self.setup_https(site, drop, port_env)
+        if not all(present):
+            raise RuntimeError('HTTPS 配置不完整，未修改。请核对 /etc/caddy/Caddyfile、'
+                               '/etc/systemd/system/caddy.service.d/relaybox.conf 和 '
+                               '/etc/systemd/system/relaybox-panel.service.d/https.conf。')
         for path in (site, drop, port_env):
             if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
                 raise RuntimeError('仅支持说明书中的独立 Caddy 面板配置，请先核对 HTTPS 设置。')
@@ -478,6 +499,81 @@ class Manager:
                 systemctl('reload', 'caddy.service')
                 print('已重新加载原有站点，请核对原面板地址。')
         print(f'面板地址已更新为 https://{new}/  请用原密码登录。转发规则保持不变。')
+
+    def setup_https(self, site, drop, port_env):
+        """Create the documented single-site Caddy setup on a fresh VPS.
+
+        This path is deliberately limited to a VPS with no existing Caddy
+        configuration. It avoids replacing an unknown website or proxy setup.
+        """
+        if shutil.which('caddy') is None:
+            raise RuntimeError('未找到 Caddy。请先安装 Caddy，再重新选择 13；安装后本功能会自动配置域名。')
+        if any(path.is_symlink() or path.parent.is_symlink() for path in (site, drop, port_env)):
+            raise RuntimeError('HTTPS 配置路径包含符号链接，未修改。')
+        if site.exists() or drop.exists() or port_env.exists():
+            raise RuntimeError('检测到已有 Caddy 或 HTTPS 文件，未覆盖。请按说明书手动核对后再操作。')
+        print('当前 VPS 尚未配置独立 Caddy HTTPS。此步骤会创建面板专用站点，不会覆盖已有网站配置。')
+        print('请先把域名 A/AAAA 记录指向本机，并确保 TCP 80、443 可从公网访问。')
+        value = input('面板域名（仅填写域名，回车取消） ').strip()
+        if not value:
+            return
+        domain = panel_domain(value)
+        try:
+            socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise RuntimeError('域名尚未解析到可用地址，请先配置 DNS。') from exc
+        port = self.port()
+        wait_healthy(port)
+        previous_panel = service_state(PANEL)
+        previous_caddy = service_state('caddy.service')
+        originals = {path: None for path in (site, drop, port_env)}
+        changed = []
+        try:
+            site.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            drop.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            port_env.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            for path, data, mode in ((site, caddy_site([domain]), 0o644),
+                                     (drop, caddy_panel_drop(domain), 0o644),
+                                     (port_env, caddy_env_drop(), 0o644)):
+                atomic_write(path, data, mode)
+                changed.append(path)
+            systemctl('daemon-reload')
+            if previous_caddy[0] == 'active':
+                systemctl('reload', 'caddy.service')
+            else:
+                systemctl('enable', 'caddy.service')
+                systemctl('start', 'caddy.service')
+            systemctl('restart', PANEL)
+            wait_healthy(port)
+            wait_https(domain)
+            print(f'HTTPS 面板已配置为 https://{domain}/  请用浏览器确认登录页。')
+            print('确认成功后可按需关闭云安全组中的面板原始端口。')
+        except (Exception, KeyboardInterrupt) as cause:
+            problems = []
+            for path in reversed(changed):
+                try:
+                    path.unlink(missing_ok=True)
+                except Exception as exc:
+                    problems.append(str(exc))
+            try:
+                systemctl('daemon-reload')
+            except Exception as exc:
+                problems.append(str(exc))
+            try:
+                systemctl('restart', PANEL) if previous_panel[0] == 'active' else systemctl('stop', PANEL)
+                wait_healthy(port) if previous_panel[0] == 'active' else None
+            except Exception as exc:
+                problems.append(str(exc))
+            try:
+                if previous_caddy[0] == 'active':
+                    systemctl('reload', 'caddy.service')
+                else:
+                    systemctl('stop', 'caddy.service')
+                    systemctl('disable', 'caddy.service')
+            except Exception as exc:
+                problems.append(str(exc))
+            detail = '恢复异常，请检查面板和 Caddy 状态。' + ' / '.join(problems) if problems else '已清理新建的 HTTPS 配置。'
+            raise RuntimeError(f'HTTPS 配置失败。{cause} {detail}') from cause
 
     def backup(self):
         active = service_state(PANEL)[0] == "active"
