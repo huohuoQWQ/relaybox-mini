@@ -170,6 +170,23 @@ def caddy_env_drop():
     return b'[Service]\nEnvironmentFile=/etc/relaybox/panel.env\n'
 
 
+def install_caddy():
+    """Install the distro Caddy package when a fresh VPS has no Caddy."""
+    if shutil.which('caddy'):
+        return False
+    apt = shutil.which('apt-get')
+    if not apt:
+        raise RuntimeError('未找到 Caddy，也没有 apt-get。请先安装 Caddy 后重新选择 13。')
+    print('未找到 Caddy，正在通过系统软件源安装…', flush=True)
+    env = {**os.environ, 'DEBIAN_FRONTEND': 'noninteractive'}
+    subprocess.run([apt, 'update'], check=True, timeout=300, env=env)
+    subprocess.run([apt, 'install', '-y', '--no-install-recommends', 'caddy'], check=True,
+                   timeout=300, env=env)
+    if not shutil.which('caddy'):
+        raise RuntimeError('Caddy 安装命令已完成，但找不到 caddy 程序。')
+    return True
+
+
 def wait_https(domain, timeout=90):
     # Verify the local origin's certificate with the new SNI, including when DNS uses a proxy.
     deadline = time.monotonic() + timeout
@@ -506,12 +523,11 @@ class Manager:
         This path is deliberately limited to a VPS with no existing Caddy
         configuration. It avoids replacing an unknown website or proxy setup.
         """
-        if shutil.which('caddy') is None:
-            raise RuntimeError('未找到 Caddy。请先安装 Caddy，再重新选择 13；安装后本功能会自动配置域名。')
         if any(path.is_symlink() or path.parent.is_symlink() for path in (site, drop, port_env)):
             raise RuntimeError('HTTPS 配置路径包含符号链接，未修改。')
         if site.exists() or drop.exists() or port_env.exists():
             raise RuntimeError('检测到已有 Caddy 或 HTTPS 文件，未覆盖。请按说明书手动核对后再操作。')
+        installed_caddy = install_caddy()
         print('当前 VPS 尚未配置独立 Caddy HTTPS。此步骤会创建面板专用站点，不会覆盖已有网站配置。')
         print('请先把域名 A/AAAA 记录指向本机，并确保 TCP 80、443 可从公网访问。')
         value = input('面板域名（仅填写域名，回车取消） ').strip()
