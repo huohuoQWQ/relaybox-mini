@@ -220,6 +220,18 @@ def ensure_traffic_dependencies():
     warn_cgroup()
 
 
+def traffic_dependency_state():
+    """Return the local prerequisites used by the live traffic monitor."""
+    nft = bool(shutil.which("nft"))
+    try:
+        ctypes.CDLL("libnftables.so.1")
+        lib = True
+    except OSError:
+        lib = False
+    cgroup = Path("/sys/fs/cgroup/cgroup.controllers").is_file()
+    return nft, lib, cgroup
+
+
 def wait_https(domain, timeout=90):
     # Verify the local origin's certificate with the new SNI, including when DNS uses a proxy.
     deadline = time.monotonic() + timeout
@@ -690,6 +702,9 @@ class Manager:
         for unit in (PANEL, REALM):
             state, boot = service_state(unit)
             print(f"{unit}  运行状态 {state}  开机自启 {boot}")
+        nft, lib, cgroup = traffic_dependency_state()
+        print(f"实时检测依赖  nft={'正常' if nft else '缺少'}  libnftables={'正常' if lib else '缺少'}  "
+              f"cgroup v2={'正常' if cgroup else '缺少'}")
         address(self.port())
 
     def operate(self, choice):
