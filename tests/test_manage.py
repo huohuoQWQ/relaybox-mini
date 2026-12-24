@@ -337,6 +337,34 @@ class MaintenanceTests(unittest.TestCase):
             self.manager.change_domain()
         self.stage.assert_not_called()
 
+    def test_fresh_https_setup_creates_caddy_files(self):
+        mgr = self.install()
+        self.state['caddy.service'] = ['inactive', 'disabled']
+        site = mgr.etc.parent / 'caddy/Caddyfile'
+        drop = mgr.units / (m.PANEL + '.d') / 'https.conf'
+        env = mgr.units / 'caddy.service.d/relaybox.conf'
+        with patch.object(m.shutil, 'which', return_value='/usr/bin/caddy'), \
+                patch.object(m.socket, 'getaddrinfo', return_value=[True]), \
+                patch.object(m, 'wait_https'), \
+                patch('builtins.input', return_value='panel.example.org'):
+            mgr.change_domain()
+        self.assertEqual(site.read_bytes(), m.caddy_site(['panel.example.org']))
+        self.assertEqual(drop.read_bytes(), m.caddy_panel_drop('panel.example.org'))
+        self.assertEqual(env.read_bytes(), m.caddy_env_drop())
+        self.assertIn(('start', 'caddy.service'), self.calls)
+        self.assertIn(('restart', m.PANEL), self.calls)
+
+    def test_fresh_https_setup_requires_caddy_and_rejects_partial_files(self):
+        mgr = self.install()
+        with patch.object(m.shutil, 'which', return_value=None), \
+                self.assertRaisesRegex(RuntimeError, '未找到 Caddy'):
+            mgr.change_domain()
+        site = mgr.etc.parent / 'caddy/Caddyfile'
+        site.parent.mkdir(parents=True)
+        site.write_bytes(b'custom')
+        with self.assertRaisesRegex(RuntimeError, 'HTTPS 配置不完整'):
+            mgr.change_domain()
+
     def test_local_http_health_on_selected_port(self):
         import threading
         from http.server import ThreadingHTTPServer
