@@ -356,14 +356,31 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_fresh_https_setup_requires_caddy_and_rejects_partial_files(self):
         mgr = self.install()
-        with patch.object(m.shutil, 'which', return_value=None), \
-                self.assertRaisesRegex(RuntimeError, '未找到 Caddy'):
+        with patch.object(m, 'install_caddy', side_effect=RuntimeError('无法安装 Caddy')), \
+                self.assertRaisesRegex(RuntimeError, '无法安装 Caddy'):
             mgr.change_domain()
         site = mgr.etc.parent / 'caddy/Caddyfile'
         site.parent.mkdir(parents=True)
         site.write_bytes(b'custom')
         with self.assertRaisesRegex(RuntimeError, 'HTTPS 配置不完整'):
             mgr.change_domain()
+
+    def test_install_caddy_uses_apt_when_missing(self):
+        calls = []
+        installed = [False]
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            if args[-1] == 'caddy' and args[1] == 'install':
+                installed[0] = True
+        def fake_which(name):
+            if name == 'caddy':
+                return '/usr/bin/caddy' if installed[0] else None
+            return '/usr/bin/apt-get' if name == 'apt-get' else None
+        with patch.object(m.shutil, 'which', side_effect=fake_which), \
+                patch.object(m.subprocess, 'run', side_effect=fake_run):
+            self.assertTrue(m.install_caddy())
+        self.assertEqual(calls, [['/usr/bin/apt-get', 'update'],
+                                 ['/usr/bin/apt-get', 'install', '-y', '--no-install-recommends', 'caddy']])
 
     def test_local_http_health_on_selected_port(self):
         import threading
