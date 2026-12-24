@@ -357,6 +357,7 @@ class MaintenanceTests(unittest.TestCase):
     def test_fresh_https_setup_requires_caddy_and_rejects_partial_files(self):
         mgr = self.install()
         with patch.object(m, 'install_caddy', side_effect=RuntimeError('无法安装 Caddy')), \
+                patch('builtins.input', return_value='panel.example.org'), \
                 self.assertRaisesRegex(RuntimeError, '无法安装 Caddy'):
             mgr.change_domain()
         site = mgr.etc.parent / 'caddy/Caddyfile'
