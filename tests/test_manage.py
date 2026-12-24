@@ -358,6 +358,7 @@ class MaintenanceTests(unittest.TestCase):
         mgr = self.install()
         with patch.object(m, 'install_caddy', side_effect=RuntimeError('无法安装 Caddy')), \
                 patch('builtins.input', return_value='panel.example.org'), \
+                patch.object(m.socket, 'getaddrinfo', return_value=[True]), \
                 self.assertRaisesRegex(RuntimeError, '无法安装 Caddy'):
             mgr.change_domain()
         site = mgr.etc.parent / 'caddy/Caddyfile'
