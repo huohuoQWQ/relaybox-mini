@@ -43,7 +43,7 @@ command -v bash systemctl curl tar mktemp
 /usr/bin/python3 --version
 /usr/bin/python3 -c 'import sqlite3, tomllib, hashlib, tarfile, fcntl; print(&quot;OK&quot;)'
 </code></pre>
-<p>确认 PID 1 为 <code>systemd</code>，命令均可用，<code>/usr/bin/python3</code> 为 3.11 或以上。先选一个可用的管理端口，在云安全组和主机防火墙中仅允许管理员来源访问该 TCP 端口。安装器不会修改网络访问规则。</p>
+<p>确认 PID 1 为 <code>systemd</code>，<code>/usr/bin/python3</code> 为 3.11 或以上。安装器会在带有 <code>apt-get</code> 的系统中自动安装缺少的 <code>curl</code>、<code>tar</code>、<code>coreutils</code>、<code>nftables</code> 和 <code>libnftables</code>。先选一个可用的管理端口，在云安全组和主机防火墙中仅允许管理员来源访问该 TCP 端口。安装器不会修改网络访问规则。</p>
 <h3>一键安装</h3>
 <p>在中转机终端执行，普通账户可把命令末尾换成 <code>| sudo bash</code>。无需上传 ZIP。</p>
 <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/huohuoQWQ/relaybox-mini/main/install.sh | bash
@@ -304,7 +304,7 @@ curl -fsS https://panel.example.com/health
 </tbody>
 </table>
 <p>检测统计这一入口的所有客户端。共享落地地址和端口时，目标侧可能包含其他规则的流量。域名按检测时的解析结果匹配。不要用四行数字直接计算丢包率，也不要把零流量直接认定为落地机故障。实时检测仅显示本次窗口，不长期记录流量，不读取报文内容。</p>
-<p>检测要求 Linux cgroup v2、支持 owner 临时表和 socket cgroupv2 的 nftables、libnftables 及 NET_ADMIN 权限。使用随项目安装的 systemd 服务。检测只添加临时计数器，不改变防火墙放行或拦截策略。程序退出时内核清除计数器。Debian 系统如缺少 nft 命令可安装 nftables 软件包，无需启用或重载防火墙服务。环境不支持时，原有转发和 TCP 建连测试仍可使用。</p>
+<p>检测要求 Linux cgroup v2、支持 owner 临时表和 socket cgroupv2 的 nftables、libnftables 及 NET_ADMIN 权限。使用随项目安装的 systemd 服务。安装器会自动安装 nftables 和 libnftables，且不启用或重载防火墙服务。检测只添加临时计数器，不改变防火墙放行或拦截策略。程序退出时内核清除计数器。环境不支持时，原有转发和 TCP 建连测试仍可使用。</p>
 <h2 id="s5">5. 放行业务入口并验证</h2>
 <p>只开放所需协议与端口。云安全组、主机防火墙和目标端允许的来源均需核对。若已经使用 UFW，可按上表示例执行需要的那一行。无需安装或切换防火墙软件。</p>
 <pre><code class="language-bash">ufw allow 20001/tcp
@@ -408,7 +408,7 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 </ul>
 <p>卸载后请检查云安全组、系统防火墙和反向代理，关闭多余的访问入口。旧版如曾生成 <code>/root/relaybox-mini-password.txt</code>，请确认它的用途后单独处理。更多验证范围见<a href="#report">代码检查报告</a>。</p>
 </article><article id="report" aria-label="代码检查报告"><h1>RelayBox Mini 代码检查与修复报告</h1>
-<p>检查和修复日期为 2026 年 12 月 23 日。检查对象包括面板程序、安装脚本、systemd 单元、测试和使用说明。</p>
+<p>检查和修复日期为 2026 年 12 月 24 日。检查对象包括面板程序、安装脚本、systemd 单元、测试和使用说明。</p>
 <h2>检查结论</h2>
 <p>安装器支持从 GitHub 获取源码。首次安装可自选面板端口和密码。安装后可在 VPS 运行 <code>relaybox</code>，通过数字菜单管理服务、备份、升级和卸载。说明书和界面采用通用的中转服务器与目标服务器示例。</p>
 <p>面板当前使用无 TLS 的 HTTP，并以 root 身份运行。直接暴露在公网会让密码和会话数据以明文传输，也会扩大服务器风险。使用者应通过云安全组和 VPS 防火墙限制来源地址。需要在公共网络管理时，应另行配置 HTTPS 反向代理与访问控制。</p>
@@ -502,7 +502,7 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 </table>
 <h2>安装与维护</h2>
 <ul>
-<li>使用运行 systemd 的 Linux VPS，支持 x86_64 / amd64 和 aarch64 / arm64。要求 <code>/usr/bin/python3</code> 版本至少为 3.11，需有 Bash、curl、tar 等工具。</li>
+<li>使用运行 systemd 的 Linux VPS，支持 x86_64 / amd64 和 aarch64 / arm64。要求 <code>/usr/bin/python3</code> 版本至少为 3.11。安装器会在可用的 <code>apt-get</code> 系统中自动补齐 curl、tar、coreutils、nftables 和 libnftables。</li>
 <li><code>install.sh</code> 从 GitHub <code>main</code> 分支获取源码，再由 <code>manage.py</code> 下载 Realm v2.9.6，并使用 Python 标准库核验安装包的 SHA-256。通过管道运行时从 <code>/dev/tty</code> 读取交互输入。</li>
 <li>安装过程中可选择端口和密码。没有终端、无法隐藏密码或用户取消时，首次安装在替换程序前停止。选项 2 在线升级会保留已有端口、密码、规则和 Realm 配置，并启动面板服务。</li>
 <li>终端管理操作使用文件锁。运行中的面板会在备份时短暂停止，SQLite 使用备份接口生成独立快照。升级与备份均不会主动重启 Realm。</li>
@@ -519,7 +519,7 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 <tbody>
 <tr>
 <td>项目单元测试</td>
-<td><code>python -B -m unittest discover -s tests -v</code>，75 项通过，其中 31 项覆盖安装和维护流程</td>
+<td><code>python -B -m unittest discover -s tests -v</code>，77 项通过，其中 33 项覆盖安装和维护流程</td>
 </tr>
 <tr>
 <td>补充复核</td>
