@@ -58,7 +58,7 @@ command -v bash systemctl curl tar mktemp
 <p>面板默认监听所有 IPv4 网卡。在可信网络中直接打开 <code>http://192.0.2.10:18080/</code>，替换成实际地址和刚选的端口。无需建立 SSH 隧道。终端可能列出多块网卡地址。使用 NAT 时，请按云控制台显示的公网地址和端口映射访问。</p>
 <p><strong>公网登录前请配置 HTTPS。</strong> 面板以 root 身份运行，内置 HTTP 会明文传输密码和登录会话。建议通过 HTTPS 反向代理提供公网管理入口，限制原始端口的来源。更换端口后记得同步修改反向代理上游。</p>
 <h3>使用域名访问 HTTPS 面板（可选）</h3>
-<p>域名解析只负责指向服务器。默认面板端口提供 HTTP。要使用 <code>https://panel.example.com/</code>，需要在中转机配置接收 HTTPS 的服务和有效证书。以下以专用于面板的 Caddy 和 systemd 为例。先将示例域名换成自己的域名。检查 DNS 的 A 和 AAAA 记录、TCP 80 和 443 的占用及放行情况。已有网站时请合并站点配置，保留原有服务。安装器不会自动安装 Caddy。</p><p>如果 Caddy 已安装且 VPS 尚未配置任何 Caddy 或 RelayBox HTTPS 文件，可以直接运行 <code>relaybox</code> 选择 <code>13</code>。输入域名后，程序会创建面板专用 Caddy 站点、systemd 配置并申请证书，然后检查 HTTPS <code>/health</code>。Caddy 未安装时会明确提示先安装。检测到已有网站、自定义 Caddyfile 或不完整配置时，程序会停止，不会覆盖未知内容。</p>
+<p>域名解析只负责指向服务器。默认面板端口提供 HTTP。要使用 <code>https://panel.example.com/</code>，需要在中转机配置接收 HTTPS 的服务和有效证书。以下以专用于面板的 Caddy 和 systemd 为例。先将示例域名换成自己的域名。检查 DNS 的 A 和 AAAA 记录、TCP 80 和 443 的占用及放行情况。已有网站时请合并站点配置，保留原有服务。安装器不会自动安装 Caddy。</p><p>如果 VPS 尚未配置任何 Caddy 或 RelayBox HTTPS 文件，可以直接运行 <code>relaybox</code> 选择 <code>13</code>。输入域名后，程序会通过 <code>apt-get</code> 安装 Caddy，创建面板专用 Caddy 站点、systemd 配置并申请证书，然后检查 HTTPS <code>/health</code>。系统没有 <code>apt-get</code> 时会明确提示手动安装。检测到已有网站、自定义 Caddyfile 或不完整配置时，程序会停止，不会覆盖未知内容。</p>
 <ol>
 <li>为 Caddy 的 systemd 服务添加以下设置，例如保存在 <code>/etc/systemd/system/caddy.service.d/relaybox.conf</code>。该文件让 Caddy 读取面板端口。</li>
 </ol>
@@ -183,7 +183,7 @@ curl -fsS https://panel.example.com/health
 </code></pre>
 <p><strong>直接通过 HTTP 访问时</strong>，先放行新的管理端口，选 <code>4</code> 并输入端口，更新反向代理或 NAT 映射，验证新页面能打开，最后关闭旧端口。原来已停止的面板会短暂启动做检查，然后恢复停止状态。需要登录时再选 <code>6</code>。</p>
 <h3>更换面板域名</h3>
-<p>首次配置时先确认 Caddy 已安装，TCP 80 和 443 已放行。在 DNS 服务商处将域名指向中转机，运行 <code>relaybox</code> 选择 <code>13</code>，输入域名，例如 <code>new.example.com</code>。不要填写协议、端口或路径。首次配置会创建站点并等待证书。更换已有域名时先保留旧域名解析，等待证书和健康检查通过，用浏览器打开新 HTTPS 地址。确认登录页显示正常后输入 <code>y</code> 完成切换，使用原密码重新登录。输入其他内容会取消。检查失败时程序会尝试恢复原站点。成功后可按需清理旧 DNS 记录。</p>
+<p>首次配置时确认 TCP 80 和 443 已放行。在 DNS 服务商处将域名指向中转机，运行 <code>relaybox</code> 选择 <code>13</code>，输入域名，例如 <code>new.example.com</code>。不要填写协议、端口或路径。首次配置会安装 Caddy、创建站点并等待证书。更换已有域名时先保留旧域名解析，等待证书和健康检查通过，用浏览器打开新 HTTPS 地址。确认登录页显示正常后输入 <code>y</code> 完成切换，使用原密码重新登录。输入其他内容会取消。检查失败时程序会尝试恢复原站点。成功后可按需清理旧 DNS 记录。</p>
 <p>此功能仅支持第 2 节的单站点配置，不会修改 DNS 或客户端业务节点。多站点、自定义 Caddyfile 或其他代理请单独维护。</p>
 <h2 id="s4">4. 在浏览器里添加和修改转发</h2>
 <table>
@@ -519,7 +519,7 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 <tbody>
 <tr>
 <td>项目单元测试</td>
-<td><code>python -B -m unittest discover -s tests -v</code>，74 项通过，其中 30 项覆盖安装和维护流程</td>
+<td><code>python -B -m unittest discover -s tests -v</code>，75 项通过，其中 31 项覆盖安装和维护流程</td>
 </tr>
 <tr>
 <td>补充复核</td>
@@ -560,3 +560,4 @@ curl --noproxy '*' -fsS &quot;http://127.0.0.1:$port/health&quot;
 </ol>
 <p>详细步骤见<a href="#manual">使用说明书</a>。</p>
 </article><footer><a href="#top">返回顶部 ↑</a></footer></main></body></html>
+
