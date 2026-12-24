@@ -41,6 +41,30 @@ class MaintenanceTests(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             return sock.getsockname()[1]
 
+    def test_linux_installs_live_traffic_dependencies_when_missing(self):
+        installed = {"nft": False}
+        def which(name):
+            if name == "apt-get":
+                return "/usr/bin/apt-get"
+            if name == "nft" and installed["nft"]:
+                return "/usr/sbin/nft"
+            return None
+        def run(*args, **kwargs):
+            installed["nft"] = True
+        with patch.object(m.platform, "system", return_value="Linux"), \
+                patch.object(m.shutil, "which", side_effect=which), \
+                patch.object(m.ctypes, "CDLL"), patch.object(m.subprocess, "run", side_effect=run) as calls:
+            m.ensure_traffic_dependencies()
+        self.assertEqual(calls.call_count, 2)
+        self.assertEqual(calls.call_args_list[1].args[0][-2:], ["nftables", "libnftables1"])
+
+    def test_linux_keeps_existing_live_traffic_dependencies(self):
+        with patch.object(m.platform, "system", return_value="Linux"), \
+                patch.object(m.shutil, "which", side_effect=lambda name: "/usr/sbin/nft" if name == "nft" else None), \
+                patch.object(m.ctypes, "CDLL"), patch.object(m.subprocess, "run") as run:
+            m.ensure_traffic_dependencies()
+        run.assert_not_called()
+
     def systemctl(self, action, unit=None):
         self.calls.append((action, unit))
         if action in ("start", "restart", "stop"):

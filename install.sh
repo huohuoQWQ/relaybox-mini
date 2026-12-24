@@ -16,6 +16,22 @@ bootstrap() {
     echo '需要运行 systemd 的 Linux VPS。' >&2
     return 1
   fi
+  local -a missing_packages=()
+  command -v curl >/dev/null || missing_packages+=(curl)
+  command -v tar >/dev/null || missing_packages+=(tar)
+  command -v mktemp >/dev/null || missing_packages+=(coreutils)
+  [[ -s /etc/ssl/certs/ca-certificates.crt ]] || missing_packages+=(ca-certificates)
+  [[ -x /usr/bin/python3 ]] || missing_packages+=(python3)
+  if ((${#missing_packages[@]})); then
+    if ! command -v apt-get >/dev/null; then
+      echo "缺少依赖 ${missing_packages[*]}，且未找到 apt-get，请先手动安装。" >&2
+      return 1
+    fi
+    echo "正在通过系统软件源安装缺少的安装依赖：${missing_packages[*]} …"
+    local apt_env=(env DEBIAN_FRONTEND=noninteractive)
+    "${apt_env[@]}" apt-get update
+    "${apt_env[@]}" apt-get install -y --no-install-recommends "${missing_packages[@]}"
+  fi
   if [[ ! -x /usr/bin/python3 ]] || ! /usr/bin/python3 -I -c 'import sys; sys.exit(sys.version_info < (3,11))'; then
     echo '需要 /usr/bin/python3 版本 3.11 或更高。' >&2
     return 1

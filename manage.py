@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ctypes
 import http.client
 import ipaddress
 import json
@@ -185,6 +186,38 @@ def install_caddy():
     if not shutil.which('caddy'):
         raise RuntimeError('Caddy 安装命令已完成，但找不到 caddy 程序。')
     return True
+
+
+def ensure_traffic_dependencies():
+    """Install the userspace pieces required by the live traffic monitor."""
+    if platform.system() != "Linux":
+        return
+    def warn_cgroup():
+        if not Path("/sys/fs/cgroup/cgroup.controllers").is_file():
+            print("警告：当前 VPS 未检测到 cgroup v2，实时流量检测可能不可用。端口转发仍可正常运行。",
+                  flush=True)
+    try:
+        if shutil.which("nft"):
+            ctypes.CDLL("libnftables.so.1")
+            warn_cgroup()
+            return
+    except OSError:
+        pass
+    apt = shutil.which("apt-get")
+    if not apt:
+        raise RuntimeError("实时流量检测需要 nftables 和 libnftables，未找到 apt-get，请先手动安装。")
+    print("未找到 nftables，正在通过系统软件源安装实时流量检测依赖…", flush=True)
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+    subprocess.run([apt, "update"], check=True, timeout=300, env=env)
+    subprocess.run([apt, "install", "-y", "--no-install-recommends", "nftables", "libnftables1"],
+                   check=True, timeout=300, env=env)
+    try:
+        if not shutil.which("nft"):
+            raise OSError("nft")
+        ctypes.CDLL("libnftables.so.1")
+    except OSError as exc:
+        raise RuntimeError("nftables 安装后仍不可用，请检查系统软件源和内核。") from exc
+    warn_cgroup()
 
 
 def wait_https(domain, timeout=90):
@@ -401,6 +434,7 @@ class Manager:
         reset = not self.auth.exists()
         if interactive and not reset:
             reset = input("是否重新设置面板密码？[y/N，回车保留] ").strip().lower() in ("y", "yes")
+        ensure_traffic_dependencies()
         files = {}
         if reset:
             with tempfile.TemporaryDirectory() as tmp:
