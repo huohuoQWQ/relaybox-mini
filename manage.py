@@ -527,7 +527,6 @@ class Manager:
             raise RuntimeError('HTTPS 配置路径包含符号链接，未修改。')
         if site.exists() or drop.exists() or port_env.exists():
             raise RuntimeError('检测到已有 Caddy 或 HTTPS 文件，未覆盖。请按说明书手动核对后再操作。')
-        installed_caddy = install_caddy()
         print('当前 VPS 尚未配置独立 Caddy HTTPS。此步骤会创建面板专用站点，不会覆盖已有网站配置。')
         print('请先把域名 A/AAAA 记录指向本机，并确保 TCP 80、443 可从公网访问。')
         value = input('面板域名（仅填写域名，回车取消） ').strip()
@@ -538,6 +537,7 @@ class Manager:
             socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
         except OSError as exc:
             raise RuntimeError('域名尚未解析到可用地址，请先配置 DNS。') from exc
+        install_caddy()
         port = self.port()
         wait_healthy(port)
         previous_panel = service_state(PANEL)
